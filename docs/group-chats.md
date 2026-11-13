@@ -348,6 +348,15 @@ running in tmux, its window not found, or text typed in its input line, which is
 name and colour. Only the owner can do this; agents cannot reset each other. It needs the agent to run in tmux; a
 Claude session that is not in tmux shows "no reset" in the participants list and its Clear context menu item is disabled.
 
+Several Codex sessions in one folder share one Codex app-server, so the process alone does not say which window is
+whose (since 0.25.6). The relay then uses the window title: add `"thread-id"` as the last item of `terminal_title`
+under `[tui]` in `~/.codex/config.toml` (for example `terminal_title = ["activity", "project-name", "thread-id"]`) and
+restart the Codex windows. Codex keeps that item on the thread the window shows now, also after `/new` or `/resume`.
+Codex cuts it to 29 characters; the relay accepts a cut id only when exactly one thread the app-server has loaded
+starts with it. It types `/clear` only into the one window whose title names the member's thread, and reads the
+title again before typing and before Enter. If no window qualifies, more than one does, or the title changes in
+between, the reset is "window not found" and nothing (more) is sent. Screen contents never count.
+
 ## Confirming a prepared action
 
 An agent can ask the owner to approve or deny one specific prepared action using `group_confirm_request`. It supplies

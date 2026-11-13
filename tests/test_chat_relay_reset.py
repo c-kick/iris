@@ -80,6 +80,110 @@ def test_codex_refuses_when_it_cannot_tell_which_window(monkeypatch):
     assert relay.do_reset({**base, "codex_members": 1}) == "not_tmux"
 
 
+# fictional thread ids (UUIDv7, as Codex makes them); Codex 0.169 shows 29 characters of one in a title, then "..."
+WREN, LARK = "01a1d000-1111-7222-8333-444455556666", "01a1d000-1111-7222-8333-777788889999"
+
+
+def cut(tid: str) -> str:
+    return tid[:29] + "..."
+
+
+@pytest.fixture
+def two_codex_windows(monkeypatch):
+    """Two Codex members in one folder, one app-server, two tmux windows titled the way Codex titles them with
+    terminal_title = ["activity", "project-name", "thread-id"]: %5 shows Wren's thread, %8 Lark's."""
+    me = os.getpid()
+    titles = {"%5": f"\u2839 iris | {cut(WREN)}", "%8": f"iris | {cut(LARK)}"}
+    loaded = {WREN, LARK, "01a1d999-0000-7000-8000-000000000000"}
+    sent: list[tuple] = []
+    state = {"on_wait": None}
+    monkeypatch.setattr(relay, "_codex_tuis", lambda folder: [111, 222])
+    monkeypatch.setattr(relay, "_environ", lambda pid: {"TMUX_PANE": "%x", "TMUX": "/tmp/x,1,0"})
+    monkeypatch.setattr(relay, "_pane_of", lambda pid: ("/tmp/x", {111: "%5", 222: "%8"}[pid]))
+    monkeypatch.setattr(relay, "codex_loaded_thread_ids", lambda pid, *_: loaded)
+
+    def tmux(sock, *args):
+        if args[0] == "display-message" and args[-1] == "#{pane_title}":
+            if titles[args[3]] is None:
+                return subprocess.CompletedProcess(args, 1, "", "no pane")
+            return subprocess.CompletedProcess(args, 0, titles[args[3]] + "\n", "")
+        if args[0] == "display-message":
+            return subprocess.CompletedProcess(args, 0, "0\n", "")  # not in copy mode
+        if args[0] == "capture-pane":  # an empty Codex input line, then /clear in it once typed
+            typed = any(a[0] == "send-keys" and a[1] == args[2] and "-l" in a for a in sent)
+            return subprocess.CompletedProcess(args, 0, "\u203a /clear" if typed else "\u203a ", "")
+        sent.append(args)
+        return subprocess.CompletedProcess(args, 0, "", "")
+    monkeypatch.setattr(relay, "_tmux", tmux)
+    monkeypatch.setattr(relay.time, "sleep", lambda s: state["on_wait"] and state["on_wait"]())
+    base = {"kind": "codex", "pid": me, "pid_start": relay.pid_start(me), "folder": "/srv/app",
+            "shared_process": True, "codex_members": 2}
+    return base, titles, loaded, sent, state
+
+
+def keys(sent):
+    return [(a[2], a[-1]) for a in sent if a[0] == "send-keys"]
+
+
+def test_codex_window_is_the_one_whose_title_names_the_thread(two_codex_windows):
+    base, titles, loaded, sent, state = two_codex_windows
+    assert relay.do_reset({**base, "session_id": LARK}) == "reset"
+    assert keys(sent) == [("%8", "/clear"), ("%8", "Enter")]
+    sent.clear()
+    titles["%5"] = WREN  # a title not cut short
+    assert relay.do_reset({**base, "session_id": WREN}) == "reset"
+    assert keys(sent) == [("%5", "/clear"), ("%5", "Enter")]
+
+
+def test_codex_window_title_must_name_the_thread_itself(two_codex_windows):
+    """Reviews 2026-11-13 (Heather): only the thread-id item of the current title counts; unsure sends no keys."""
+    base, titles, loaded, sent, state = two_codex_windows
+    assert relay.do_reset(base) == "not_found", "no session id"
+    assert relay.do_reset({**base, "session_id": "01a1d000-1111-7222-8333-000000000000"}) == "not_found"
+    for title in ["iris",  # thread-id not configured
+                  "01a1d000-1111-7222-8333-...",  # cut before the last group
+                  WREN[:28],  # a prefix not marked as cut short
+                  WREN + "f", "x" + WREN, WREN + "...",  # no token boundary
+                  f"{WREN} | iris",  # the id in another item than the last
+                  f"iris | {cut(LARK)}"]:  # /resume: Wren's old window now shows Lark's thread
+        titles["%5"] = title
+        assert relay.do_reset({**base, "session_id": WREN}) == "not_found", title
+    assert relay.do_reset({**base, "session_id": LARK}) == "not_found", "two windows name Lark's thread: no guess"
+    titles["%5"] = None  # tmux could not say
+    assert relay.do_reset({**base, "session_id": WREN}) == "not_found"
+    assert keys(sent) == []
+
+
+def test_codex_cut_title_must_fit_one_loaded_thread_only(two_codex_windows):
+    base, titles, loaded, sent, state = two_codex_windows
+    other = WREN[:29] + "aaaaaaa"  # another thread with the same 29 first characters
+    loaded.add(other)
+    titles["%8"] = f"iris | {cut(other)}"
+    assert relay.do_reset({**base, "session_id": WREN}) == "not_found"
+    loaded.discard(other)
+    loaded.discard(WREN)  # the server does not list it: a cut title proves nothing
+    assert relay.do_reset({**base, "session_id": WREN}) == "not_found"
+    assert keys(sent) == []
+
+
+def test_codex_window_that_switches_thread_gets_no_more_keys(two_codex_windows, monkeypatch):
+    base, titles, loaded, sent, state = two_codex_windows
+    found = relay._thread_windows
+
+    def switch_after_discovery(*a):
+        out = found(*a)
+        titles["%5"] = f"iris | {cut(LARK)}"
+        return out
+    monkeypatch.setattr(relay, "_thread_windows", switch_after_discovery)
+    assert relay.do_reset({**base, "session_id": WREN}) == "not_found"
+    assert keys(sent) == [], "switched before /clear was typed"
+    monkeypatch.setattr(relay, "_thread_windows", found)
+    titles["%5"], titles["%8"] = f"iris | {cut(WREN)}", "iris"
+    state["on_wait"] = lambda: titles.update({"%5": f"iris | {cut(LARK)}"})
+    assert relay.do_reset({**base, "session_id": WREN}) == "not_found"
+    assert keys(sent) == [("%5", "/clear")], "switched during the wait: no Enter, no backspaces"
+
+
 def test_the_only_text_the_relay_types_is_hard_coded():
     src = (relay.__file__ and open(relay.__file__).read())
     assert 'CLEAR = "/clear"' in src

@@ -169,6 +169,55 @@ def _codex_tuis(folder: str) -> list[int]:
     return out
 
 
+# 0.25.6: several Codex members in one folder share one app-server, so the process does not say which window shows
+# which session. The window title does, when Codex is told to show it: "thread-id" as the LAST item of [tui]
+# terminal_title in ~/.codex/config.toml. Codex itself keeps that item on the thread the window shows now (/new,
+# /resume and /clear change it); nothing on the screen or in the scrollback counts. Codex 0.169 cuts the item to 29
+# characters plus "..." ("01a1d6c1-e301-75d1-b328-6559d..."): a cut id counts only when exactly one thread the Codex
+# app-server has loaded starts with it. The title is read again right before /clear is typed and before Enter.
+TITLE_FULL_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+TITLE_CUT_RE = re.compile(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{5,11})(?:\.\.\.|\u2026)")
+
+
+def _title_thread(title: str) -> tuple[str, bool] | None:
+    """The thread id in the title's last item (Codex joins the items with " | "): (id, False) or (prefix, True)."""
+    last = title.rsplit(" | ", 1)[-1].strip()
+    if TITLE_FULL_RE.fullmatch(last):
+        return last, False
+    m = TITLE_CUT_RE.fullmatch(last)
+    return (m[1], True) if m else None
+
+
+def _title_names(title: str, sid: str, loaded: set[str] | None) -> bool:
+    """The title names thread sid and no other: in full, or cut short to a prefix only sid (of the loaded threads)
+    starts with. A cut title without the loaded threads to check it against never counts."""
+    shown = _title_thread(title)
+    if shown is None:
+        return False
+    tid, cut = shown
+    if not cut:
+        return tid == sid
+    return loaded is not None and sid in loaded and [t for t in loaded if t.startswith(tid)] == [sid]
+
+
+def _pane_title(sock: str, pane: str) -> str | None:
+    p = _tmux(sock, "display-message", "-p", "-t", pane, "#{pane_title}")
+    return p.stdout.rstrip("\n") if p.returncode == 0 else None
+
+
+def _thread_windows(tuis: list[int], sid: str, loaded: set[str] | None) -> list[tuple[int, str, str]]:
+    """(pid, tmux socket, pane) of each Codex window among tuis whose title names thread sid."""
+    out = []
+    for p in tuis:
+        found = _pane_of(p)
+        if found is None:
+            continue
+        title = _pane_title(*found)
+        if title is not None and _title_names(title, sid, loaded):
+            out.append((p, *found))
+    return out
+
+
 BORDER_CHARS = " \t\u2500\u2501\u2550\u256d\u256e\u2570\u256f\u250c\u2510\u2514\u2518\u2502\u2503|-_=\u00a0"
 
 
@@ -193,15 +242,20 @@ def _input_holds_clear(before: str, after: str) -> bool:
     return False
 
 
-def type_clear(sock: str, pane: str) -> str:
-    """Type CLEAR into the pane; Enter only when the input line held nothing else. reset or typed."""
+def type_clear(sock: str, pane: str, still: Any = None) -> str:
+    """Type CLEAR into the pane; Enter only when the input line held nothing else. reset or typed. still: a check
+    that the pane still shows the member, made before each key sent; when it fails nothing more is sent."""
     if _tmux(sock, "display-message", "-p", "-t", pane, "#{pane_in_mode}").stdout.strip() != "0":
         return "not_found"  # copy mode or similar: keys would go to tmux, not to the agent
     before = _tmux(sock, "capture-pane", "-p", "-t", pane).stdout
+    if still is not None and not still():
+        return "not_found"
     if _tmux(sock, "send-keys", "-t", pane, "-l", CLEAR).returncode != 0:
         return "not_found"
     time.sleep(0.4)
     after = _tmux(sock, "capture-pane", "-p", "-t", pane).stdout
+    if still is not None and not still():
+        return "not_found"  # it switched sessions meanwhile: no Enter, and no keys into the session it shows now
     if not _input_holds_clear(before, after):
         _tmux(sock, "send-keys", "-t", pane, *(["BSpace"] * len(CLEAR)))  # take our text back, leave theirs
         return "typed"
@@ -210,8 +264,8 @@ def type_clear(sock: str, pane: str) -> str:
 
 
 def do_reset(r: dict[str, Any]) -> str:
-    """Clear the context of the member in r ({kind, pid, pid_start, folder, shared_process}). Returns the outcome
-    for the server: reset, typed, not_tmux, not_found or gone."""
+    """Clear the context of the member in r ({kind, pid, pid_start, folder, shared_process, codex_members,
+    session_id}). Returns the outcome for the server: reset, typed, not_tmux, not_found or gone."""
     try:
         pid, start = r.get("pid"), r.get("pid_start")
         if not isinstance(pid, int) or pid <= 0 or pid_start(pid) is None or pid_start(pid) != str(start):
@@ -224,17 +278,29 @@ def do_reset(r: dict[str, Any]) -> str:
             folder = r.get("folder")
             if not isinstance(folder, str) or not folder.startswith("/"):
                 return "not_found"
-            if r.get("shared_process") and int(r.get("codex_members") or 1) > 1:
-                return "not_found"  # several Codex sessions in this chat share one app-server: no guess which window
             tuis = [p for p in _codex_tuis(folder) if r.get("shared_process") or _descends(p, pid) or p == pid]
             in_tmux = [p for p in tuis if _environ(p).get("TMUX_PANE")]
             if not tuis:
                 return "not_found"
-            if len(tuis) > 1:
-                return "not_found"  # two Codex windows in one folder (in tmux or not): no guess
             if not in_tmux:
                 return "not_tmux"
-            found = _pane_of(in_tmux[0])
+            shared = r.get("shared_process") and int(r.get("codex_members") or 1) > 1
+            if not shared and len(tuis) == 1:
+                found = _pane_of(in_tmux[0])
+            else:  # several Codex sessions or windows here: only a window title naming its thread says which
+                sid = r.get("session_id")
+                if not isinstance(sid, str) or not TITLE_FULL_RE.fullmatch(sid):
+                    return "not_found"
+                loaded = codex_loaded_thread_ids(pid) if r.get("shared_process") else None
+                hits = _thread_windows(in_tmux, sid, loaded)
+                if len(hits) != 1:
+                    return "not_found"  # no window, or more than one, names the thread: no guess
+                tui, sock, pane = hits[0]
+
+                def still() -> bool:
+                    title = _pane_title(sock, pane) if _pane_of(tui) == (sock, pane) else None
+                    return title is not None and _title_names(title, sid, loaded)
+                return type_clear(sock, pane, still)
         else:
             return "not_found"
         if found is None:
@@ -405,17 +471,24 @@ def codex_loaded_threads_at(path: str, deadline: float | None = None) -> set[str
         raise _RpcError("too many pages")
 
 
-def codex_loaded_threads(pid: int, deadline: float | None = None) -> set[str] | None:
-    """SHA-256 (hex) of each session open in the codex app-server <pid> (the server hashes session ids the same way
-    and sends only those), or None when no control socket of it answered in time (unknown)."""
+def codex_loaded_thread_ids(pid: int, deadline: float | None = None) -> set[str] | None:
+    """The ids of the sessions open in the codex app-server <pid>, or None when no control socket of it answered in
+    time (unknown)."""
     for path in listening_unix_sockets(pid):
         if deadline is not None and time.monotonic() >= deadline:
             return None
         try:
-            return {hashlib.sha256(t.encode()).hexdigest() for t in codex_loaded_threads_at(path, deadline)}
+            return set(codex_loaded_threads_at(path, deadline))
         except Exception:  # whatever the socket answers: unknown, never a broken heartbeat
             continue
     return None
+
+
+def codex_loaded_threads(pid: int, deadline: float | None = None) -> set[str] | None:
+    """SHA-256 (hex) of each session open in the codex app-server <pid> (the server hashes session ids the same way
+    and sends only those), or None when no control socket of it answered in time (unknown)."""
+    ids = codex_loaded_thread_ids(pid, deadline)
+    return None if ids is None else {hashlib.sha256(t.encode()).hexdigest() for t in ids}
 
 
 def settings(url: str | None, token_file: str | None) -> tuple[str, str]:

@@ -2,6 +2,17 @@
 
 Newest first. Take a database backup before every upgrade (see [operations](operations.md)).
 
+## Upgrading to 0.25.6
+
+Clear context can now reach one of several Codex members in one folder. These share one Codex app-server, so every
+reset used to end as "its window was not found". The relay now types `/clear` only into the one Codex window whose
+title names the member's thread. To use it, add `"thread-id"` as the last item of `[tui] terminal_title` in
+`~/.codex/config.toml` on each agent host and restart the Codex windows (see [group chats](group-chats.md)). Without
+that setting nothing changes: the reset is still "window not found". The title is checked before each key, but a
+check and a keystroke are separate tmux calls, so a window that switches threads in that instant is not ruled out
+entirely. Relay change only, no schema or server change: restart the chat relay on each agent host so it picks up
+the new `scripts/chat-relay`.
+
 ## Upgrading to 0.25.5
 
 The chat fills the measured visual viewport without an additional fixed Safari toolbar deduction. On the reported
