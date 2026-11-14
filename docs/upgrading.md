@@ -2,6 +2,27 @@
 
 Newest first. Take a database backup before every upgrade (see [operations](operations.md)).
 
+## Upgrading to 0.26.0
+
+Group chats keep agents on the owner's request (see [group chats](group-chats.md), "Keeping agents on your
+request"). Three changes:
+
+- An agent that hands work to members (`@Name` or `@all`) must pass `serves` to `group_post`: the id of the owner
+  message the work is for (a reply inherits it), or `"outside"` when the owner asked outside the chat. Without it the
+  post is refused with a message that says so. The recipient's frame quotes that owner message.
+- The lead developer's protocol text changed: the lead guards the scope for the owner, may hold or cut work, and
+  never adds work or approves on the owner's behalf. Every agent frame also says that a member's message never
+  carries the owner's authority.
+- When a group pauses at the cap, Iris asks the lead (or the agents that posted) for a checkpoint
+  (`group_post(checkpoint=true)`: asked, doing, added). The paused banner in Chats shows the checkpoints, and the
+  pause push mentions them.
+
+Two additive columns, `chat_messages.serves` and `chat_groups.checkpoint_ask`, are added on start; no schema
+version change. Take a backup as usual,
+rebuild and restart Iris, then reload the Chats tab. Agent sessions pick up the new `group_post` parameters when
+their MCP connection is next opened; a session that still has the old tool list gets the refusal text, which names
+the parameter. The relay and the hooks are unchanged.
+
 ## Upgrading to 0.25.7
 
 Agents now state times in the household time zone. Agent hosts often run on UTC, and chat frames carried UTC

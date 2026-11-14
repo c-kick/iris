@@ -46,7 +46,7 @@ def test_nothing_to_claim(svc):
 
 def test_owner_and_a_member(svc):
     a, b = pair(svc)
-    r = svc.chat.post(a["member_handle"], f"@{b['name']} run the tests, @Klaas fyi")
+    r = svc.chat.post(a["member_handle"], f"@{b['name']} run the tests, @Klaas fyi", serves="outside")
     assert r["for_owner"] is True and r["mentions"] == [b["name"]]
     line = svc.chat.framed_text(r["message_id"]).split("\n")[1]
     assert line == f"→ for {b['name']} only: {b['name']} acts; everyone else reads and does not act (also for Klaas)"

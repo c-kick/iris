@@ -647,6 +647,12 @@ html:has(.chats), body:has(.chats) { overflow: hidden; height: 100%; overscroll-
   color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--surface)); border-bottom: 1px solid var(--line);
   box-shadow: 0 6px 14px -10px rgba(0, 0, 0, .35);
 }
+/* 0.26.0: the agents' checkpoints inside the banner; a long one scrolls inside it, the thread does not move */
+.chat-paused { max-height: 45vh; overflow-y: auto; overscroll-behavior: contain; }
+.chat-paused .cp { display: grid; grid-template-columns: auto 1fr; gap: .1rem .6rem; margin-top: .35rem; padding-top: .35rem; border-top: 1px solid var(--line); color: var(--ink); }
+.chat-paused .cp span { white-space: pre-wrap; overflow-wrap: anywhere; }
+.kind-tag.checkpoint { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, var(--line)); }
+.cm .serves-out { font: 400 .8rem/1.4 var(--read); color: var(--warn); margin: .15rem 0 .25rem; }
 .chat-pane:has(.chat-paused:not([hidden])) .chat-msgs { padding-top: calc(var(--paused-h, 3.6rem) + .6rem); }
 /* an open member list covers the banner whole, never half */
 .chat-head:has(.chat-roster:not([hidden])) .chat-paused { visibility: hidden; }

@@ -632,7 +632,16 @@ Tables (schema 3):
   (agent messages since the owner last posted), `cap` (copied from `server.chat_cap` when opened), `owner_seen_at`.
 - `chat_members` — one per joined session: kind (`claude`/`codex`), `session_id`, `pid` and `pid_start` (its `/proc`
   start time), `handle_sha256` (the member handle is never stored), `last_seen_at`, `left_at`, `leave_reason`.
-- `chat_messages` — author `claude`/`codex`/`owner`/`system`, text (at most 8192 bytes).
+- `chat_messages` — author `claude`/`codex`/`owner`/`system`, text (at most 8192 bytes). `serves` (0.26.0): the
+  owner message an agent's message is for (a message id of the same group, or `outside`); set from `group_post`'s
+  `serves`, or inherited through `in_reply_to` (only while that owner message still exists); required when an
+  agent's message names members or `@all`, except a reply that names only the author it answers (`Chat._post`);
+  shown in the frame by `serves_line`. `kind` `checkpoint` (0.26.0): a member's three lines for the owner while
+  the group is paused, outside the paused-posts allowance and without wake rows. `Chat._ask_checkpoint` asks for
+  it at a cap pause with one system line that wakes the lead, or without a lead the members that posted in the
+  run, and stores that line's id in `chat_groups.checkpoint_ask` (NULL after *Pause now*): only members with a
+  wake for that line may post a checkpoint, once, and the checkpoints of the pause are those after it
+  (`paused_at` is the oldest held message, not the start of the pause). `Chat.checkpoints` feeds the paused banner.
 - `chat_wakes` — one per (message, recipient member): `pending` → `claimed` → `delivered`, or `skipped`; plus
   `attempts` and `retry_after` for retries.
 - `chat_history_requests` — `rqh_…`: `group_id`, `member_id`, `reason` (raw, at most 500 bytes), `state`

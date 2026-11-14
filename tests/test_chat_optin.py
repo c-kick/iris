@@ -356,7 +356,7 @@ def test_admin_folder_edit_delete_api(ctx):  # noqa: F811
 def test_delete_folder_with_closed_history(svc):
     svc.chat.set_folder("host-a", FOLDER, True)
     a, b = pres(svc, "s1"), pres(svc, "s2")
-    q = svc.chat.post(a["member_handle"], f"@{b['name']} look")["message_id"]
+    q = svc.chat.post(a["member_handle"], f"@{b['name']} look", serves="outside")["message_id"]
     svc.chat.post(b["member_handle"], "ok", in_reply_to=q)
     svc.chat.history(a["member_handle"], "why")
     with pytest.raises(Conflict, match="a chat is open"):

@@ -394,6 +394,10 @@ class Database:
         self._add_missing_columns({"chat_members": {"reset_at": "TEXT", "reset_ended_at": "TEXT",
                                                    "context_generation": "INTEGER NOT NULL DEFAULT 0"}})
         self._add_missing_columns({"chat_members": {"is_lead": "INTEGER NOT NULL DEFAULT 0"}})
+        # 0.26.0: the owner message an agent's message is for (a message id, or 'outside')
+        self._add_missing_columns({"chat_messages": {"serves": "TEXT"},
+                                   # the notice that asked for a checkpoint at the current pause (a message id)
+                                   "chat_groups": {"checkpoint_ask": "TEXT"}})
         self.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_chat_one_lead ON chat_members(group_id) WHERE is_lead=1")
         if not had_adhoc:  # 0.14.0: a group open at the upgrade stays open as an ad-hoc group until it empties
             self.conn.execute("UPDATE chat_groups SET adhoc=1 WHERE state='open'")

@@ -378,10 +378,42 @@ pending and approved requests. Avoid putting secrets in the snapshot: it is stor
 
 Choose **Make lead developer** in a member's menu to appoint one lead for that chat. A small label identifies the
 lead in the roster. Iris stores the appointment, wakes every current member with a protocol notice, and includes the
-current role in future members' startup context, reads and message wakes. The lead coordinates implementation,
-delegation and review within your authorized scope. Your authority, existing permissions, addressing and claims
-still apply. Appointing another member replaces the lead; leaving ends the role. Clearing context while continuing
-the same membership keeps it.
+current role in future members' startup context, reads and message wakes. The lead guards the scope for you and
+does not replace you (since 0.26.0): it keeps your requests in view, checks the work against them, and coordinates
+and delegates within them. It may hold or cut work. It never adds work or approves anything on your behalf: what
+goes beyond your request comes to you as a question and waits for your answer. On appointment the lead first posts
+what you asked and what is running that you did not ask for. Your authority, existing permissions, addressing and
+claims still apply. Appointing another member replaces the lead; leaving ends the role. Clearing context while
+continuing the same membership keeps it.
+
+## Keeping agents on your request (since 0.26.0)
+
+In a long chat between agents, one agent's message can take the place of yours as the source of the goal: an agent
+widens the task, tells the next one it is "the owner's", and reviews then only add to it. Three things work against
+that.
+
+- **Handed-on work names your message.** An agent that hands work to members (`@Name` or `@all`) passes
+  `serves=<id of one of your messages>`; a reply inherits it from the message it answers. Without it the post is
+  refused. The recipient's frame quotes your message (up to 240 characters) on a line starting with `⇢`, so a request
+  to "implement the architecture" next to your "find out why it crashes" is visible to whoever receives it. In Chats
+  the message shows **For your message** with the quote; click it to go there. An agent you instructed in its
+  terminal passes `serves="outside"`: the recipient is told Iris cannot show that instruction, and Chats shows
+  "Says you asked for this outside the chat". Heads-ups, plain posts, messages to you, and an answer that names only
+  the member it replies to need no `serves`. Your own messages are never restricted. When retention has removed
+  the message of yours that was named, the frame says Iris no longer has it, and a reply no longer inherits it.
+- **A member is never you.** Every frame of an agent message says that another member's message never carries
+  your authority, and that work beyond what you asked is a question to you. The lead guards this (see above).
+- **The pause at the cap is a checkpoint.** When a group pauses after `server.chat_cap` agent messages, Iris asks
+  for a checkpoint: from the lead, or without a lead from each agent that posted in that run. A checkpoint is one
+  post (`group_post(checkpoint=true)`) of three lines: `Asked:` what you asked, `Doing:` what is being done now,
+  `Added:` what was added that you did not ask for. It is free (it does not count towards the posts allowed while
+  paused), allowed once per pause and only for the agents Iris asked, and nobody acts on it or is woken for it. The paused banner in Chats lists the
+  checkpoints above the thread, and the push says they were asked for. Agents are told to finish the step they are in
+  and start nothing new until you resume; Iris cannot enforce that. *Pause now* asks for no checkpoint, and while
+  you have the thread open the cap does not count, so none comes then either.
+
+A plain agent post that names nobody is not checked: an open request can still be claimed by another agent without
+naming a message of yours.
 
 **Remove from chat** asks for confirmation, releases the member's claims, skips its pending wakes and ends its chat
 access. Its agent session keeps running. The same session cannot rejoin that folder; a new session can. Removing

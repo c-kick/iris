@@ -32,7 +32,7 @@ def test_find_mentions_edges():
 
 def test_mention_one_member(svc):
     a, b, c = trio(svc)
-    r = svc.chat.post(a["member_handle"], f"@{b['name'].lower()}, please run the tests")
+    r = svc.chat.post(a["member_handle"], f"@{b['name'].lower()}, please run the tests", serves="outside")
     assert r["kind"] == "request" and r["mentions"] == [b["name"]] and r["unknown_mentions"] == []
     assert set(r["woken"]) == {b["member_id"], c["member_id"]}  # everyone still reads it
     mid = r["message_id"]
@@ -50,7 +50,7 @@ def test_mention_one_member(svc):
 def test_mention_several_first_mentioned_wins(svc):
     a, b, c = trio(svc)
     d = join(svc, "s4", kind="codex")
-    r = svc.chat.post(a["member_handle"], f"@{b['name']} or @{c['name']}: one of you, please")
+    r = svc.chat.post(a["member_handle"], f"@{b['name']} or @{c['name']}: one of you, please", serves="outside")
     mid = r["message_id"]
     assert r["mentions"] == [b["name"], c["name"]]
     assert svc.db.scalar("SELECT claimed_by_member_id FROM chat_messages WHERE id=?", (mid,)) is None
@@ -80,7 +80,7 @@ def test_fyi_and_all(svc):
         "→ heads-up for everyone: nobody acts on this; nothing to claim")
     with pytest.raises(Invalid, match="nothing to claim: heads-up"):
         svc.chat.claim(b["member_handle"], f["message_id"])
-    al = svc.chat.post(a["member_handle"], f"@all pull, and @{b['name']} too")
+    al = svc.chat.post(a["member_handle"], f"@all pull, and @{b['name']} too", serves="outside")
     assert al["kind"] == "all" and al["mentions"] == []
     assert svc.chat.framed_text(al["message_id"]).split("\n")[1] == (
         "→ for everyone: each of you acts on this; nothing to claim")
@@ -106,7 +106,7 @@ def test_owner_mentions_and_release(svc):
 
 def test_mentioned_member_left_opens_it(svc):
     a, b, c = trio(svc)
-    mid = svc.chat.post(a["member_handle"], f"@{b['name']} please")["message_id"]
+    mid = svc.chat.post(a["member_handle"], f"@{b['name']} please", serves="outside")["message_id"]
     svc.chat.leave(b["member_handle"])  # its claim is released as on any leave
     assert svc.chat.claim(c["member_handle"], mid)["claimed"] is True
 
@@ -114,7 +114,7 @@ def test_mentioned_member_left_opens_it(svc):
 def test_rename_then_mention_new_name(svc):
     a, b, _ = trio(svc)
     svc.chat.rename_owner(b["member_id"], "Pebble")
-    r = svc.chat.post(a["member_handle"], "@pebble hi")
+    r = svc.chat.post(a["member_handle"], "@pebble hi", serves="outside")
     assert r["mentions"] == ["Pebble"]
 
 
@@ -126,7 +126,7 @@ def test_admin_shows_kind_and_mentions_and_owner_fyi(ctx):  # noqa: F811
     srv, b, bearer = ctx
     j = _join(srv, "host-a", "/srv/one", "s1")
     k = _join(srv, "host-a", "/srv/one", "s2")
-    srv.service.chat.post(j["member_handle"], f"@{k['name']} look")
+    srv.service.chat.post(j["member_handle"], f"@{k['name']} look", serves="outside")
     r = b.post(f"/admin/api/chats/{j['group_id']}/messages", json={"text": "fyi all", "fyi": True}, headers=H)
     assert r.status_code == 201 and r.json()["kind"] == "fyi"
     r = b.post(f"/admin/api/chats/{j['group_id']}/messages", json={"text": f"@{k['name']} x", "fyi": True}, headers=H)
@@ -141,7 +141,7 @@ def test_retention_drops_mentions(svc):
     from datetime import timedelta
     from notify.db import iso, utcnow
     a, b, _ = trio(svc)
-    svc.chat.post(a["member_handle"], f"@{b['name']} x")
+    svc.chat.post(a["member_handle"], f"@{b['name']} x", serves="outside")
     for m in (a, b, _):
         svc.chat.leave(m["member_handle"])
     with svc.db.tx() as c:

@@ -132,7 +132,7 @@ def test_retention_prunes_open_groups(tmp_path):
     a, b = join(s, "s1"), join(s, "s2")
     ids = [s.chat.post(a["member_handle"], f"m{i}")["message_id"] for i in range(4)]
     s.chat.claim(b["member_handle"], ids[1])
-    mention = s.chat.post(a["member_handle"], f"@{b['name']} x")["message_id"]
+    mention = s.chat.post(a["member_handle"], f"@{b['name']} x", serves="outside")["message_id"]
     s.chat.unclaim(b["member_handle"], mention)
     newest = s.chat.post(a["member_handle"], "newest")["message_id"]
     first = s.db.scalar("SELECT id FROM chat_messages WHERE group_id=? ORDER BY rowid LIMIT 1", (a["group_id"],))

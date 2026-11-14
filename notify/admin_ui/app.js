@@ -2235,7 +2235,12 @@ function chatMessageHtml(m, canReply = false, names = chats.names) {
   const quote = m.in_reply_to
     ? `<button type="button" class="quote" data-quote="${esc(m.in_reply_to)}"><span class="sr">Go to original message: </span>${m.reply_excerpt == null ? `Reply to ${esc(m.in_reply_to)}` : `<b>${chatAuthorHtml(m.reply_author, m.reply_member_name)}</b> ${esc(chatPlain(m.reply_excerpt))}`}</button>`
     : "";
-  const tag = m.kind === "fyi" ? `<span class="kind-tag fyi" title="Everyone reads it, nobody acts on it">heads-up</span>`
+  // 0.26.0: the message of yours an agent says its handed-on work is for (not shown again when it is the quote above)
+  const serves = !m.serves || (m.serves.id && m.serves.id === m.in_reply_to) ? ""
+    : m.serves.outside ? `<div class="serves-out" title="The agent named no message of yours in this chat">Says you asked for this outside the chat</div>`
+    : `<button type="button" class="quote serves" data-quote="${esc(m.serves.id)}"><span class="sr">Go to your message: </span><b>For your message</b> ${m.serves.excerpt == null ? esc(m.serves.id) : esc(chatPlain(m.serves.excerpt))}</button>`;
+  const tag = m.kind === "checkpoint" ? `<span class="kind-tag checkpoint" title="Written for you at a pause: what you asked, what is being done, what was added">checkpoint</span>`
+    : m.kind === "fyi" ? `<span class="kind-tag fyi" title="Everyone reads it, nobody acts on it">heads-up</span>`
     : m.kind === "all" ? `<span class="kind-tag all" title="Each member acts on it">for everyone</span>`
     : m.mentions && m.mentions.length ? `<span class="kind-tag for" title="Only they act; the others read it">for ${esc([...m.mentions, ...(m.for_owner ? ["you"] : [])].join(", "))}</span>` : "";
   const forYou = m.for_owner && !(m.kind === "request" && m.mentions && m.mentions.length)
@@ -2245,7 +2250,7 @@ function chatMessageHtml(m, canReply = false, names = chats.names) {
   if (w.skipped) notes.push(`not delivered to ${w.skipped}`);
   const ci = m.author !== "owner" ? chats.colors[m.member_id] : undefined;
   return `<div class="cm ${esc(m.author)}${ci !== undefined ? " agent" : ""}${m.for_owner ? " for-me" : ""}" data-id="${esc(m.id)}"${ci !== undefined ? ` style="--who: var(--a${ci})"` : ""}><div class="who">${chatAuthorHtml(m.author, m.member_name, m.member_model)}${tag}${forYou}</div>
-    ${quote}${m.text === "" && m.files?.length ? "" : `<div class="body">${m.text == null ? `<em class="hint">hidden</em>` : chatMarkdown(m.text, chatMentionColour(names))}</div>`}${chatFilesHtml(m.files)}
+    ${quote}${serves}${m.text === "" && m.files?.length ? "" :`<div class="body">${m.text == null ? `<em class="hint">hidden</em>` : chatMarkdown(m.text, chatMentionColour(names))}</div>`}${chatFilesHtml(m.files)}
     ${notes.length ? `<div class="act">${esc(notes.join(" · "))}</div>` : ""}${m.claimed_by ? `<div class="act claimed">${m.claim_accepted ? "claimed by" : "assigned to"} ${esc(m.claimed_by)}${canReply ? ` <button type="button" class="btn quiet release-btn" data-release="${esc(m.id)}">release</button>` : ""}</div>` : ""}<div class="cm-foot">${canReply && m.text != null ? `<button type="button" class="btn quiet reply-btn" data-reply="${esc(m.id)}">Reply</button>` : ""}<span class="cm-meta"><span class="cm-time">${esc(when(m.created_at))}</span>${chatTicksHtml(m.id, m.receipt, m.author)}</span></div></div>`;
 }
 
@@ -3153,7 +3158,11 @@ function chatHeader(el, g, f) {
   if (roster && !roster.hidden) { if (g.state === "open") chatRosterFill(el, g); else chatRosterToggle(el, false); }
   const p = el.querySelector("#chat-paused");
   p.hidden = !(g.paused && g.state === "open");
-  p.textContent = `Paused. Each agent may post ${g.paused_posts_effective ?? "a few"} more message${g.paused_posts_effective === 1 ? "" : "s"}; post here or press Resume to let them continue.`;
+  // 0.26.0: the agents' checkpoints sit in the banner, above Resume: what you asked, what they do, what they added
+  const cps = g.checkpoints || [];
+  const pausedHtml = `<div>Paused. Each agent may post ${esc(g.paused_posts_effective ?? "a few")} more message${g.paused_posts_effective === 1 ? "" : "s"}; post here or press Resume to let them continue.</div>`
+    + cps.map((c) => `<div class="cp"><b>${esc(c.name || "Agent")}</b><span>${c.text == null ? "checkpoint posted" : esc(c.text)}</span></div>`).join("");
+  if (p.dataset.sig !== pausedHtml) { p.innerHTML = pausedHtml; p.dataset.sig = pausedHtml; }
   const pb = el.querySelector("#chat-pausebtn");
   pb.hidden = g.state !== "open";
   pb.dataset.act = g.paused ? "resume" : "pause";

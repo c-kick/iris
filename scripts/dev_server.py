@@ -143,11 +143,11 @@ def seed_chats(app) -> None:
     # the notice of a notification an agent sent, and the bell on the folder until the owner opens it
     chat.note_notification(a, cl["member_handle"], kinds=None, title="Client reads both names", deliveries=1)
     chat.post(cl["member_handle"], "Which tests did you run?", in_reply_to=yes["message_id"])
-    chat.post(cx["member_handle"], f"@{cl['name']} can you also update the docs page?")
+    chat.post(cx["member_handle"], f"@{cl['name']} can you also update the docs page?", serves="outside")
     chat.post(cx["member_handle"], "I'm rebasing main in a minute; expect a force-push on my branch only.", fyi=True)
     # 0.23.0: messages for the owner (a "for you" tag; an @ on the folder's row)
     chat.post(cl["member_handle"], f"@{chat.owner_name} the docs page is ready for you to read.")
-    chat.post(cx["member_handle"], f"@{cl['name']} please review the rebase; @owner fyi.")
+    chat.post(cx["member_handle"], f"@{cl['name']} please review the rebase; @owner fyi.", serves="outside")
     c3 = join(a, "claude", "demo-claude-b", "/srv/app")  # more members: each gets its own colour
     c4 = join(a, "codex", "demo-codex-b", "/srv/app")
     chat.post(c3["member_handle"], "I can take the migration script if nobody has it.")
@@ -158,6 +158,8 @@ def seed_chats(app) -> None:
     with chat.db.tx() as c:  # in both sessions; Claude claims it: one green tick
         c.execute("UPDATE chat_wakes SET state='delivered' WHERE message_id=?", (thanks,))
     chat.claim(cl["member_handle"], thanks)
+    # 0.26.0: handed-on work names the owner message it is for ("For your message" over the text)
+    chat.post(cl["member_handle"], f"@{cx['name']} hold the rebase until my commit is in.", serves=thanks)
     chat.history(cl["member_handle"], "Why was the rename postponed? I need the earlier decision.")  # a pending request
     # a paused group: the agents hit the cap, the last message went to nobody
     p1 = join(b, "claude", "demo-claude-2", "/srv/tools")
@@ -165,8 +167,13 @@ def seed_chats(app) -> None:
     chat.post(p1["member_handle"], "Should we split the importer?")
     with chat.db.tx() as c:
         c.execute("UPDATE chat_groups SET paused=1 WHERE id=?", (p1["group_id"],))
+        chat._ask_checkpoint(c, p1["group_id"], 10)  # 0.26.0: as the cap pause does
         chat._add_message(c, p1["group_id"], "system", None, "paused after 10 agent messages; waiting for the owner")
     chat.post(p2["member_handle"], "Yes, but not before the release.")
+    # 0.26.0: the checkpoint an agent writes at the pause, listed in the paused banner
+    chat.post(p1["member_handle"], "Asked: nothing in this chat; you asked for the importer fix in my terminal\n"
+              "Doing: discussing a split of the importer\nAdded: the split itself, you did not ask for it",
+              checkpoint=True)
     # 0.14.0: /srv/app has chats on; a session present in /srv/docs (chats off there); a second session in /srv/app
     chat.set_folder("host-a", "/srv/app", True)
     chat.set_folder("host-b", "/srv/planned", True)  # switched on before any agent started there: editable

@@ -35,7 +35,7 @@ from .cleanup_service import record_event
 from .device_check import clear_flag
 from .providers.email_inbound import run_locked
 from .schedule import local_zone
-from .chat import _clean_desc, model_label, reply_excerpt, status_view, text_or_files, who
+from .chat import SERVES_EXCERPT_MAX, SERVES_OUTSIDE, _clean_desc, model_label, reply_excerpt, status_view, text_or_files, who
 from .registrations import announce_targets, approve, deny, list_registrations
 from .store import ConfigStore
 
@@ -927,6 +927,9 @@ def _group_out(svc: NotifyService, g: Any, show_text: bool) -> dict[str, Any]:
             "closed_at": g["closed_at"], "paused": bool(g["paused"]), "members": members, "presences": presences,
             "adhoc": bool(g["adhoc"]), "enabled": svc.chat.folder_enabled(g["host"], g["folder"]),
             "paused_posts": g["paused_posts"], "paused_posts_effective": svc.chat.paused_limit(g),
+            # 0.26.0: what the agents wrote for the owner at this pause (their words: for the signed-in owner only)
+            "checkpoints": [{"id": c["id"], "name": c["name"], "created_at": c["created_at"],
+                             "text": c["text"] if show_text else None} for c in svc.chat.checkpoints(gid)],
             "last_message": ({"author": last["author"], "text_preview": _preview(last["text"]) if show_text else None,
                               "created_at": last["created_at"]} if last else None),
             "unread": unread, "alert": bool(g["alert_at"]), "alert_at": g["alert_at"],
@@ -1040,6 +1043,16 @@ async def chat_messages(group_id: str, request: Request, after: str | None = Non
                 m["confirm_request"].update({k: cr[k] for k in ("action", "target", "details")})
         if r["in_reply_to"]:
             m["in_reply_to"] = r["in_reply_to"]
+        if r["serves"] == SERVES_OUTSIDE:  # 0.26.0: the owner message this work is for
+            m["serves"] = {"outside": True}
+        elif r["serves"]:
+            m["serves"] = {"id": r["serves"]}
+            if client.via_session:
+                sq = svc.db.one("SELECT * FROM chat_messages WHERE id=? AND group_id=?", (r["serves"], group_id))
+                if sq is not None:
+                    m["serves"]["excerpt"] = reply_excerpt(
+                        sq["text"], None if sq["text"].strip() else svc.chat.message_files([sq["id"]]).get(sq["id"]),
+                        SERVES_EXCERPT_MAX)
         if r["claimed_by_member_id"]:  # a member id and kind only, no text: fine for a bearer admin too
             cm = svc.db.one("SELECT id, kind, name FROM chat_members WHERE id=?", (r["claimed_by_member_id"],))
             if cm is not None:

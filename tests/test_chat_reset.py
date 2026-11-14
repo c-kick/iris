@@ -129,7 +129,7 @@ def test_no_new_session_within_three_minutes_means_it_left(svc):  # noqa: F811
 def test_agents_cannot_ask_for_a_reset(svc):  # noqa: F811
     a, b = join(svc, "s1"), join(svc, "s2")
     _free(svc, "s1"), _free(svc, "s2")
-    out = svc.chat.post(a["member_handle"], f"/clear @{b['name']}")
+    out = svc.chat.post(a["member_handle"], f"/clear @{b['name']}", serves="outside")
     assert "resets" not in out
     assert _claim(svc) is not None and _claim(svc).get("type") != "reset"
 
