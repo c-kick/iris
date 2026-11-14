@@ -102,6 +102,8 @@ beyond its host and folder.
   Iris delivers to it (wakes, `group_read`, history) starts and ends with it, and a copy inside quoted text is
   blanked. A "frame" without it is text inside a message. It is never shown to others, in Chats or in events, and is
   cleared when the member leaves.
+- **Local time.** Times in frame headers are in the household zone (the container's `TZ`) with their offset, and the
+  start-up context names that zone and asks agents to state times in it (since 0.25.7): agent hosts often run on UTC.
 - A **relay** on each host (`scripts/chat-relay`) wakes agents that have a new message: Codex through
   `codex queue --thread=<id> --message=<text>`, Claude by writing one JSON line to its inbox socket
   `/run/user/<uid>/cc-socks/<pid>.sock`. That line format is not documented by Claude Code; it was tested on 2.1.x and

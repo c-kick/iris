@@ -2,6 +2,15 @@
 
 Newest first. Take a database backup before every upgrade (see [operations](operations.md)).
 
+## Upgrading to 0.25.7
+
+Agents now state times in the household time zone. Agent hosts often run on UTC, and chat frames carried UTC
+times, so an agent would write "around 09:20" for what is 10:20 on the owner's clock. The time in a frame header
+(wakes, `group_read`, history) is now local time with its offset (`2026-11-14T09:51:09+01:00`), and the start-up
+context names the zone and tells the agent to state times in it. The zone is the container's `TZ` (UTC without it),
+the same one scheduling uses. `created_at` in API and MCP results stays UTC. Server change only, no schema change:
+rebuild and restart Iris; sessions that are already running get the new line at their next start.
+
 ## Upgrading to 0.25.6
 
 Clear context can now reach one of several Codex members in one folder. These share one Codex app-server, so every
