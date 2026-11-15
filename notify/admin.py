@@ -19,7 +19,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from . import __version__, timeline
 from .auth import hash_token, new_token
@@ -232,7 +232,6 @@ def _state(request: Request) -> dict[str, Any]:
                 {"id": r["id"], "host": urlsplit(r["url"]).netloc[-200:], "last_error": r["last_error"]})
     return {
         "version": __version__,
-        "appearance": _store(request).appearance(),
         "pending_registrations": pending,
         "scheduled_count": sum(per_client.values()),
         "config": masked,
@@ -249,35 +248,6 @@ def _state(request: Request) -> dict[str, Any]:
         "scopes": [s.value for s in Scope],
         "stats": svc.stats(),
     }
-
-
-class AppearanceIn(BaseModel):
-    """The admin account's appearance: dark from sunset to sunrise at this place, when sun_dark is on. There is no
-    default place: both coordinates are null until the owner enters them, and turning it on needs them."""
-    model_config = ConfigDict(extra="forbid", strict=True)
-    sun_dark: bool
-    latitude: Annotated[float, Field(ge=-90, le=90, allow_inf_nan=False)] | None
-    longitude: Annotated[float, Field(ge=-180, le=180, allow_inf_nan=False)] | None
-
-    @model_validator(mode="after")
-    def _place(self) -> "AppearanceIn":
-        if (self.latitude is None) != (self.longitude is None):
-            raise ValueError("give both latitude and longitude, or neither")
-        if self.sun_dark and self.latitude is None:
-            raise ValueError("dark mode from sunset to sunrise needs a place: latitude and longitude")
-        return self
-
-
-@router.get("/api/appearance")
-async def get_appearance(request: Request, _: Client = Depends(admin)) -> dict[str, Any]:
-    return _store(request).appearance()
-
-
-@router.put("/api/appearance")
-async def put_appearance(body: AppearanceIn, request: Request, _: Client = Depends(admin)) -> dict[str, Any]:
-    store = _store(request)
-    store.set_appearance(body.model_dump())
-    return store.appearance()
 
 
 @router.get("/api/state")

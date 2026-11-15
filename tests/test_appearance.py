@@ -1,4 +1,4 @@
-"""Appearance: sun-based dark mode for the admin account (off by default, no default place)."""
+"""Appearance: sun-based dark mode per browser (off by default, no default place)."""
 
 from __future__ import annotations
 
@@ -15,66 +15,15 @@ from tests.test_admin import H, fresh, setup_admin  # noqa: F401  (fixture re-ex
 
 ROOT = Path(__file__).resolve().parent.parent
 UI = ROOT / "notify" / "admin_ui"
-NEUTRAL = {"sun_dark": False, "latitude": None, "longitude": None}
 
 
-def test_appearance_defaults_off_without_a_place(fresh):
+def test_appearance_is_not_stored_with_the_admin_account(fresh):
+    # per browser since 0.28.0: the server neither stores nor serves it
     b = setup_admin(fresh())
-    assert b.get("/admin/api/state").json()["appearance"] == NEUTRAL
-    assert b.get("/admin/api/appearance").json() == NEUTRAL
-
-
-def test_appearance_off_may_have_no_place_and_keeps_one_it_has(fresh):
-    b = setup_admin(fresh())
-    assert b.put("/admin/api/appearance", json=NEUTRAL, headers=H).json() == NEUTRAL
-    kept = {"sun_dark": False, "latitude": 40.71, "longitude": -74.01}
-    assert b.put("/admin/api/appearance", json=kept, headers=H).json() == kept
-
-
-def test_appearance_saved_for_the_account_and_survives_restart(fresh):
-    srv = fresh()
-    b = setup_admin(srv)
-    want = {"sun_dark": True, "latitude": -33.87, "longitude": 151.21}
-    r = b.put("/admin/api/appearance", json=want, headers=H)
-    assert r.status_code == 200 and r.json() == want
-    srv.stop()
-    srv2 = fresh()  # same database file
-    b2 = httpx.Client(base_url=srv2.url, timeout=10)
-    assert b2.post("/admin/api/login", json={"password": "correct horse battery"}, headers=H).status_code == 200
-    assert b2.get("/admin/api/state").json()["appearance"] == want
-
-
-@pytest.mark.parametrize("body", [
-    {"sun_dark": True, "latitude": 91, "longitude": 5},
-    {"sun_dark": True, "latitude": 52, "longitude": -180.5},
-    {"sun_dark": "yes", "latitude": 52, "longitude": 5},
-    {"sun_dark": True, "latitude": "52,03", "longitude": 5},
-    {"sun_dark": True, "latitude": 52},
-    {"sun_dark": True, "latitude": 52, "longitude": 5, "extra": 1},
-    {"sun_dark": True, "latitude": None, "longitude": None},   # on needs a place
-    {"sun_dark": False, "latitude": 52, "longitude": None},    # both or neither
-])
-def test_appearance_rejects_bad_places(fresh, body):
-    b = setup_admin(fresh())
-    assert b.put("/admin/api/appearance", json=body, headers=H).status_code == 422
-    assert b.get("/admin/api/appearance").json() == NEUTRAL
-
-
-def test_appearance_rejects_nan(fresh):
-    b = setup_admin(fresh())
-    raw = '{"sun_dark": true, "latitude": NaN, "longitude": 5}'
-    r = b.put("/admin/api/appearance", content=raw, headers={**H, "Content-Type": "application/json"})
-    assert r.status_code == 422
-
-
-def test_appearance_needs_admin_and_csrf(fresh):
-    srv = fresh()
-    b = setup_admin(srv)
-    assert httpx.get(f"{srv.url}/admin/api/appearance").status_code == 401
-    assert b.put("/admin/api/appearance", json={"sun_dark": True, "latitude": 52, "longitude": 5}).status_code in (400, 403)
-    send_tok = b.post("/admin/api/clients/sender", json={"scopes": ["send"]}, headers=H).json()["token"]
-    no = httpx.get(f"{srv.url}/admin/api/appearance", headers={"Authorization": f"Bearer {send_tok}"})
-    assert no.status_code == 403
+    assert "appearance" not in b.get("/admin/api/state").json()
+    assert b.get("/admin/api/appearance").status_code == 404
+    on = {"sun_dark": True, "latitude": -33.87, "longitude": 151.21}
+    assert b.put("/admin/api/appearance", json=on, headers=H).status_code in (404, 405)
 
 
 # ------------------------------------------------------------------ front end
@@ -197,6 +146,44 @@ def test_boot_script_applies_a_cached_theme_only_while_it_is_valid():
         ]));""")
     assert res == ["dark", None, "light", None, None, None]
     assert "try" in boot  # storage can throw (private mode, blocked site data)
+
+
+@pytest.mark.skipif(not NODE, reason="node not installed")
+def test_appearance_is_kept_per_browser_and_checked_on_load_and_save():
+    res = _node("""
+        import { loadAppearance, saveAppearance, APPEARANCE_KEY } from "./appearance.js";
+        const mem = (init) => { const m = new Map(init); return { m, getItem: (k) => m.get(k) ?? null,
+                                                           setItem: (k, v) => m.set(k, String(v)) }; };
+        const blocked = { getItem() { throw new Error("SecurityError"); }, setItem() { throw new Error("SecurityError"); } };
+        const raw = (v) => mem([[APPEARANCE_KEY, typeof v === "string" ? v : JSON.stringify(v)]]);
+        const tryIt = (f) => { try { return f(); } catch (e) { return "error"; } };
+        const s = mem();
+        const saved = saveAppearance({ sun_dark: true, latitude: -33.87, longitude: 151.21 }, s);
+        console.log(JSON.stringify({
+          empty: loadAppearance(mem()), blockedLoad: loadAppearance(blocked), noStorage: loadAppearance(),
+          saved, roundTrip: loadAppearance(s), key: [...s.m.keys()],
+          offKeepsPlace: loadAppearance(raw({ sun_dark: false, latitude: 40.71, longitude: -74.01 })),
+          bad: [raw("garbage"), raw({ sun_dark: true, latitude: null, longitude: null }),
+                raw({ sun_dark: true, latitude: 91, longitude: 5 }), raw({ sun_dark: "yes", latitude: 52, longitude: 5 }),
+                raw({ sun_dark: false, latitude: 52, longitude: null }), raw({ sun_dark: true, latitude: "52", longitude: 5 })]
+               .map((x) => loadAppearance(x).sun_dark || loadAppearance(x).latitude !== null),
+          saveBad: tryIt(() => saveAppearance({ sun_dark: true, latitude: null, longitude: null }, mem())),
+          saveBlocked: tryIt(() => saveAppearance({ sun_dark: false, latitude: null, longitude: null }, blocked)),
+        }));""")
+    neutral = {"sun_dark": False, "latitude": None, "longitude": None}
+    on = {"sun_dark": True, "latitude": -33.87, "longitude": 151.21}
+    assert res["empty"] == neutral and res["blockedLoad"] == neutral and res["noStorage"] == neutral
+    assert res["saved"] == on and res["roundTrip"] == on and res["key"] == ["iris.appearance"]
+    assert res["offKeepsPlace"] == {"sun_dark": False, "latitude": 40.71, "longitude": -74.01}
+    assert res["bad"] == [False] * 6
+    assert res["saveBad"] == "error" and res["saveBlocked"] == "error"
+
+
+def test_app_reads_and_saves_appearance_in_the_browser_only():
+    js = (UI / "app.js").read_text()
+    assert re.search(r'import \{[^}]*loadAppearance[^}]*saveAppearance[^}]*\} from "\./appearance\.js"', js)
+    assert '"/appearance"' not in js and "state.appearance" not in js  # no server call left
+    assert 'addEventListener("storage"' in js  # other tabs of this browser follow a change
 
 
 # ------------------------------------------------------------------ agent colours vs status colours

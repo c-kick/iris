@@ -1,6 +1,7 @@
 // Iris management UI. Vanilla JS, no build step.
 
 import { watchSun, nextChange, sunTimes, validPlace } from "./sun.js";
+import { loadAppearance, saveAppearance, APPEARANCE_KEY } from "./appearance.js";
 import { chatMarkdown, chatMentionMarks, chatPlain } from "./chatmd.js";
 import { createTabAlerts } from "./tab-alerts.js";
 
@@ -398,6 +399,7 @@ function renderGate(mode, message = "") {
 // ---------------------------------------------------------------- app shell
 
 async function boot() {
+  applyAppearance(loadAppearance());
   const s = await (await fetch("/admin/api/session", { credentials: "same-origin" })).json();
   if (s.setup_required) return renderGate("setup");
   if (!s.signed_in) return renderGate("login");
@@ -406,17 +408,18 @@ async function boot() {
 
 async function refresh() {
   state = await api("GET", "/state");
-  applyAppearance(state.appearance);
   render();
   tabAlerts.start();
 }
 
-// Sun-based dark mode (Settings > Appearance, stored with the admin account): while on, the page is dark from sunset
-// to sunrise at the chosen place, whatever the device's own setting; off, it follows the device. The last choice and
-// how long it holds are cached in this browser so theme-boot.js can apply it before the first paint.
+// Sun-based dark mode (Settings > Appearance, kept per browser in appearance.js): while on, the page is dark from
+// sunset to sunrise at the chosen place, whatever the device's own setting; off, it follows the device. The last
+// choice and how long it holds are cached in this browser so theme-boot.js can apply it before the first paint.
 let stopSun = null;
 let appearanceKey = "";
 const THEME_CACHE = "iris.theme";
+// another tab of this browser saved a new appearance: follow it here too
+window.addEventListener("storage", (e) => { if (e.key === APPEARANCE_KEY) applyAppearance(loadAppearance()); });
 
 function applyAppearance(a) {
   const key = JSON.stringify(a || {});
@@ -835,17 +838,18 @@ const VIEWS = {
   settings(main) {
     const s = cfg().server;
     const r = cfg().registration;
+    const look = loadAppearance(); // this browser's own choice
     main.innerHTML = `
       <div class="section-head"><h2>Settings</h2></div>
       <div class="block"><h3>Admin password</h3><p class="hint">Changing it signs out every other browser.</p>
         <button class="btn" id="pw">Change password</button></div>
       <div class="block"><h3>Appearance</h3>
-        <p class="hint">Off: the pages follow this device's light or dark setting. On: dark from sunset to sunrise at the place below, on every browser you sign in with.</p>
+        <p class="hint">Off: the pages follow this device's light or dark setting. On: dark from sunset to sunrise at the place below. This is kept in this browser only: each browser and device chooses for itself.</p>
         <form class="stack" id="appearance">
-          ${fieldHtml({ name: "sun_dark", label: "Dark mode from sunset to sunrise", kind: "check", value: state.appearance.sun_dark })}
+          ${fieldHtml({ name: "sun_dark", label: "Dark mode from sunset to sunrise", kind: "check", value: look.sun_dark })}
           <div class="place">
-            ${fieldHtml({ name: "latitude", label: "Latitude", kind: "text", value: state.appearance.latitude ?? "", placeholder: "e.g. 51.4779", help: "Decimal degrees, north positive." })}
-            ${fieldHtml({ name: "longitude", label: "Longitude", kind: "text", value: state.appearance.longitude ?? "", placeholder: "e.g. -0.0015", help: "Decimal degrees, east positive." })}
+            ${fieldHtml({ name: "latitude", label: "Latitude", kind: "text", value: look.latitude ?? "", placeholder: "e.g. 51.4779", help: "Decimal degrees, north positive." })}
+            ${fieldHtml({ name: "longitude", label: "Longitude", kind: "text", value: look.longitude ?? "", placeholder: "e.g. -0.0015", help: "Decimal degrees, east positive." })}
           </div>
           <p class="hint" id="sun-today"></p>
           <div class="form-error" role="alert"></div>
@@ -913,9 +917,9 @@ const VIEWS = {
       const none = latitude === null && longitude === null;
       if (!(none && !ap.elements.sun_dark.checked) && !validPlace(latitude, longitude)) { err.textContent = sunLine(latitude, longitude); return; }
       try {
-        state.appearance = await api("PUT", "/appearance", { sun_dark: ap.elements.sun_dark.checked, latitude, longitude });
-        applyAppearance(state.appearance);
-        toast(state.appearance.sun_dark ? "Dark mode now follows the sun" : "Pages follow this device's setting again");
+        const saved = saveAppearance({ sun_dark: ap.elements.sun_dark.checked, latitude, longitude });
+        applyAppearance(saved);
+        toast(saved.sun_dark ? "Dark mode now follows the sun in this browser" : "This browser follows the device's setting again");
       } catch (x) { err.textContent = x.message; }
     };
     main.querySelector("#pw").onclick = () => openForm({

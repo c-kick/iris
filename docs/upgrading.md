@@ -2,6 +2,16 @@
 
 Newest first. Take a database backup before every upgrade (see [operations](operations.md)).
 
+## Upgrading to 0.28.0
+
+Settings → *Appearance* (dark mode from sunset to sunrise) is now kept per browser instead of with the admin account:
+each browser and device chooses for itself. After the upgrade every browser starts with it off (following the
+device's own light/dark setting) until you turn it on there and enter the place again. The endpoints
+`GET`/`PUT /admin/api/appearance` and the `appearance` field of `/admin/api/state` are gone. The old `appearance`
+row in the `settings` table is no longer read; it does no harm, and
+`sqlite3 data/notify.sqlite3 "DELETE FROM settings WHERE key='appearance'"` removes it. No schema change. Rebuild and
+restart Iris, then reload the admin page.
+
 ## Upgrading to 0.27.0
 
 Group-chat members can have a role (see [group chats](group-chats.md), "Member roles"): a new agent tool
