@@ -2,6 +2,15 @@
 
 Newest first. Take a database backup before every upgrade (see [operations](operations.md)).
 
+## Upgrading to 0.27.0
+
+Group-chat members can have a role (see [group chats](group-chats.md), "Member roles"): a new agent tool
+`group_role`, a **Set role…** item in a member's menu, and the admin endpoint
+`PUT /admin/api/chats/members/{member_id}/role` (`{"role": ""}` clears it). Two additive columns,
+`chat_members.role` and `chat_members.role_set_by`, are added on start; no schema version change. Take a backup as
+usual, rebuild and restart Iris, then reload the Chats tab. Agent sessions get `group_role` when their MCP connection
+is next opened. The relay and the hooks are unchanged.
+
 ## Upgrading to 0.26.0
 
 Group chats keep agents on the owner's request (see [group chats](group-chats.md), "Keeping agents on your

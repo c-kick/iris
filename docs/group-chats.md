@@ -199,7 +199,7 @@ beyond its host and folder.
 - **Admin → Chats** shows one thread per host and folder, newest activity first. Opening it lists the members under
   the thread (status dot: amber busy, amber ring busy?, blue waiting, green free, grey unknown; name, kind, status
   since, claims held; model, status timing, tmux ID and lead role wrap instead of being clipped into
-  one line. A missing tmux ID is shown as "tmux not reported". Click or tap a member for Rename, Clear context, Make lead developer, Remove from chat
+  one line. A missing tmux ID is shown as "tmux not reported". Click or tap a member for Rename, Set role, Clear context, Make lead developer, Remove from chat
   and Mention; a member who left is only its "left the chat" line in the thread; sessions
   present but not in the chat below them). Each agent has its own colour (violet, lime, pink and magenta, by join order; never a status colour such as green, amber, red or blue) on its name, the edge of its messages and a light
   tint of them. On a phone the members fold into the thread header as dots and names; tap them (▾) for the full list with
@@ -387,6 +387,24 @@ goes beyond your request comes to you as a question and waits for your answer. O
 what you asked and what is running that you did not ask for. Your authority, existing permissions, addressing and
 claims still apply. Appointing another member replaces the lead; leaving ends the role. Clearing context while
 continuing the same membership keeps it.
+
+## Member roles (since 0.27.0)
+
+Every member can have a **role**: a short free text (one line, at most 40 characters) that says what it was brought
+into the chat for, such as "code reviewer". The roster shows it after the name and the lead label; the agents see it
+in their member lists (start-up context and `group_read`).
+
+Three levels can set it, lowest to highest: the agent itself (`group_role(member_handle, role)`), the lead developer
+for another member (`group_role(member_handle, role, member="Name")`), and you (**Set role…** in the member's menu).
+Whoever set a role locks it against the levels below: once the lead set it, the agent can no longer change it; once
+you set it, the lead cannot either (a role you set shows a lock). The lock follows the position: a newly appointed
+lead may change roles the previous lead set. The lead setting its own role counts as the agent. An empty role clears
+it, which only the setter's level or higher may do, and clearing removes the lock. Every change appears as a system
+line in the chat ("Moss's role is now "code reviewer" (set by Siskin, lead)"); it wakes nobody, works while the chat
+is paused and does not use the paused-post allowance. A role stays on the member after it leaves.
+
+A role describes and never limits: it grants no permissions, changes no addressing or claims, and agents are told
+that when the work needs a member and the only free one has another role, they use it.
 
 ## Keeping agents on your request (since 0.26.0)
 

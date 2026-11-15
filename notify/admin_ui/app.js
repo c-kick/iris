@@ -2089,6 +2089,12 @@ function chatStatusOf(m) {
   const quiet = m.status === "busy?" && m.quiet_minutes ? ` (quiet ${m.quiet_minutes} min)` : "";
   return { cls, text: text + quiet };
 }
+// 0.27.0: who set a member's role (a higher level locks it against the lower ones)
+const CHAT_ROLE_BY = {
+  owner: "Role set by you: only you can change it",
+  lead: "Role set by the lead developer: the agent cannot change it",
+  self: "Role set by the agent itself",
+};
 // members still in the chat; one who left only shows as its "left the chat" line in the thread
 const chatMembersShown = (g) => g.members.filter((m) => !m.left_at);
 function chatMembersHtml(g) {
@@ -2101,6 +2107,7 @@ function chatMembersHtml(g) {
     const sub = `<span class="cmem-status">${status}</span>`
       + `<span class="tmux" title="tmux session:window.pane">tmux ${m.tmux ? esc(m.tmux) : "not reported"}</span>`
       + (m.is_lead ? '<span class="lead-tag">Lead developer</span>' : "")
+      + (m.role ? `<span class="role-tag" title="${esc(CHAT_ROLE_BY[m.role_set_by] || "")}">${esc(m.role)}${m.role_set_by === "owner" ? '<span class="role-lock" aria-label="set by you"> \u{1F512}</span>' : ""}</span>` : "")
       + (m.resettable === false ? `<span class="noreset">Context reset unavailable${m.reset_note ? `: ${esc(m.reset_note)}` : ""}</span>` : "");
     const claims = m.claims ? `<span class="cmem-break"></span><button type="button" class="cmem-claims" data-claim="${esc(m.oldest_claim)}" title="Show the oldest request it holds">holds ${m.claims} claim${m.claims === 1 ? "" : "s"} · show oldest</button>` : "";
     return `<li class="cmem"><button type="button" class="cmem-main" data-agent-menu="${esc(m.id)}" aria-haspopup="menu" aria-expanded="${chats.agentMenu?.id === m.id}" title="Actions for ${esc(name)}">
@@ -2392,6 +2399,8 @@ function chatAgentMenu(el, trigger) {
   menu.setAttribute("aria-label", `Actions for ${name}`);
   menu.innerHTML = `<div class="agent-menu-name">${esc(name)}</div>
     <button type="button" role="menuitem" data-action="rename">Rename</button>
+    <button type="button" role="menuitem" data-action="role">${m.role ? "Change role…" : "Set role…"}</button>
+    ${m.role ? '<button type="button" role="menuitem" data-action="role-clear">Clear role</button>' : ""}
     <button type="button" role="menuitem" data-action="reset" ${m.resettable === false ? `disabled title="${esc(m.reset_note || "Context cannot be cleared here")}"` : ""}>Clear context</button>
     <button type="button" role="menuitem" data-action="lead" ${m.is_lead ? "disabled" : ""}>${m.is_lead ? "Lead developer" : "Make lead developer"}</button>
     <button type="button" role="menuitem" class="danger" data-action="remove">Remove from chat</button>
@@ -2444,11 +2453,13 @@ function chatAgentMenu(el, trigger) {
     if (chats.currentId !== g.id) return;
     chatRosterToggle(el, false);
     if (action === "rename") return chatRename(el, id, name);
+    if (action === "role") return chatRole(el, id, name, m.role || "");
     if (action === "reset") return chatReset(el, id, name);
     if (action === "mention") return chatMention(el, m.name || "");
     if (action === "remove" && !confirm(`Remove ${name} from this chat? Its session keeps running, but its claims are released and it needs a new session to rejoin.`)) return;
     try {
       if (action === "lead") await api("PUT", `/chats/members/${encodeURIComponent(id)}/lead`);
+      if (action === "role-clear") await api("PUT", `/chats/members/${encodeURIComponent(id)}/role`, { role: "" });
       if (action === "remove") await api("DELETE", `/chats/members/${encodeURIComponent(id)}`);
       await chatTick(el);
     } catch (ex) { toast(ex.message); }
@@ -2569,6 +2580,16 @@ function chatRename(el, id, name) {
     fields: [{ name: "name", label: "Name", kind: "text", value: name, help: "One word, 2–20 letters or digits, starting with a letter." }],
     submit: "Rename",
     onSubmit: async (v) => { await api("PUT", `/chats/members/${encodeURIComponent(id)}`, { name: v.name }); await chatTick(el); },
+  });
+}
+
+function chatRole(el, id, name, role) {
+  openForm({
+    title: `Role of ${name}`,
+    intro: "What this agent is in the chat for. Your role locks it: the lead and the agent can no longer change it. It never limits what the agent may take on.",
+    fields: [{ name: "role", label: "Role", kind: "text", value: role, help: "Free text, at most 40 characters. Leave it empty to clear it." }],
+    submit: "Save role",
+    onSubmit: async (v) => { await api("PUT", `/chats/members/${encodeURIComponent(id)}/role`, { role: v.role }); await chatTick(el); },
   });
 }
 

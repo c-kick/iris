@@ -592,6 +592,17 @@ def build_mcp(get_service: Any) -> FastMCP:
         return await _chat_call(client, svc().chat.claim, member_handle, message_id)
 
     @mcp.tool()
+    async def group_role(ctx: Context, member_handle: str, role: str = "", member: str | None = None) -> dict[str, Any]:
+        """Set or clear (empty role) a member's role: a short free text saying what it was brought into the chat
+        for, e.g. "code reviewer" (one line, at most 40 characters). Without member: your own role. member: the name
+        of another member in your chat; only the lead developer may set another member's role. Who set a role locks
+        it against lower levels (the agent itself < the lead < the owner): a refusal says who set it. A role grants
+        no permissions and never limits what a member may take on."""
+        client = _client(ctx)
+        _need(client, Scope.chat)
+        return await _chat_call(client, svc().chat.role, member_handle, role, member)
+
+    @mcp.tool()
     async def group_unclaim(ctx: Context, member_handle: str, message_id: str) -> dict[str, Any]:
         """Release a claim you hold, so someone else can take the request."""
         client = _client(ctx)

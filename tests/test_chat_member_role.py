@@ -20,7 +20,7 @@ def test_self_sets_and_clears_own_role(svc):
     assert out == {"member_id": a["member_id"], "name": a["name"], "role": "code reviewer", "set_by": "self",
                    "changed": True}
     assert tuple(_row(svc, a["member_id"])) == ("code reviewer", "self")
-    assert f"{a['name']}'s role is now code reviewer (set by {a['name']})" in _system_lines(svc)
+    assert f"{a['name']}'s role is now \"code reviewer\" (set by {a['name']})" in _system_lines(svc)
     out = svc.chat.role(a["member_handle"], "")
     assert out["role"] is None and out["set_by"] is None and out["changed"]
     assert tuple(_row(svc, a["member_id"])) == (None, None)
@@ -33,7 +33,7 @@ def test_lead_locks_against_agent(svc):
     svc.chat.role(b["member_handle"], "frontend")
     out = svc.chat.role(lead["member_handle"], "code reviewer", member=b["name"])
     assert out["set_by"] == "lead" and out["role"] == "code reviewer"
-    assert f"{b['name']}'s role is now code reviewer (set by {lead['name']}, lead)" in _system_lines(svc)
+    assert f"{b['name']}'s role is now \"code reviewer\" (set by {lead['name']}, lead)" in _system_lines(svc)
     with pytest.raises(Conflict, match="set by the lead developer; only the lead developer or the owner"):
         svc.chat.role(b["member_handle"], "frontend")
     with pytest.raises(Conflict):
@@ -46,7 +46,7 @@ def test_owner_locks_against_lead_and_agent(svc):
     svc.chat.lead_owner(lead["member_id"])
     out = svc.chat.role_owner(b["member_id"], "tester")
     assert out["set_by"] == "owner"
-    assert f"{b['name']}'s role is now tester (set by the owner)" in _system_lines(svc)
+    assert f"{b['name']}'s role is now \"tester\" (set by the owner)" in _system_lines(svc)
     with pytest.raises(Conflict, match="set by the owner; only the owner can change it"):
         svc.chat.role(lead["member_handle"], "x", member=b["name"])
     with pytest.raises(Conflict, match="set by the owner"):
@@ -177,3 +177,94 @@ def test_event_recorded(svc):
     import json
     assert json.loads(ev["data_json"]) == {"group_id": a["group_id"], "member_id": a["member_id"], "role": "docs",
                                            "set_by": "owner"}
+
+
+# ---- Task 2: what agents and the owner see
+def test_members_list_carries_role(svc):
+    a = join(svc, "s1")
+    svc.chat.role(a["member_handle"], "docs")
+    b = join(svc, "s2")
+    mine = next(m for m in b["members"] if m["member_id"] == a["member_id"])
+    assert (mine["role"], mine["role_set_by"]) == ("docs", "self")
+    read = svc.chat.read(b["member_handle"])
+    assert next(m for m in read["members"] if m["member_id"] == a["member_id"])["role"] == "docs"
+
+
+def test_join_context_shows_roles_and_rule(svc):
+    a = join(svc, "s1")
+    svc.chat.role(a["member_handle"], "code reviewer")
+    b = join(svc, "s2")
+    text = svc.chat.join_context(FOLDER, b)
+    assert f"{a['name']} (Claude, " in text and ", role: \"code reviewer\")" in text
+    assert "never limits what it may take on" in text and "group_role" in text
+
+
+def test_read_rules_say_roles_never_limit(svc):
+    a = join(svc, "s1")
+    assert "never limits what it may take on" in svc.chat.read(a["member_handle"])["rules"]
+
+
+def test_lead_context_mentions_group_role(svc):
+    a = join(svc, "s1")
+    svc.chat.lead_owner(a["member_id"])
+    assert "group_role" in svc.chat.lead_context(a["group_id"])
+
+
+def test_admin_group_out_has_role(svc):
+    from notify.admin import _group_out
+    a = join(svc, "s1")
+    svc.chat.role_owner(a["member_id"], "docs")
+    g = svc.db.one("SELECT * FROM chat_groups WHERE id=?", (a["group_id"],))
+    m = _group_out(svc, g, True)["members"][0]
+    assert (m["role"], m["role_set_by"]) == ("docs", "owner")
+
+
+# ---- Task 3: the agent tool and the owner endpoint
+import httpx  # noqa: E402
+
+from tests.test_admin import H, fresh  # noqa: E402,F401
+from tests.test_chat_admin import _join, ctx  # noqa: E402,F401
+from tests.test_chat_api import chatlive, join as api_join  # noqa: E402,F401
+from tests.test_mcp import payload, run_session  # noqa: E402
+
+
+def test_owner_role_endpoint_requires_session_and_csrf(ctx):  # noqa: F811
+    srv, browser, bearer = ctx
+    a = _join(srv, "host-a", "/srv/one", "s1")
+    url = f"/admin/api/chats/members/{a['member_id']}/role"
+    with httpx.Client(base_url=srv.url) as anonymous:
+        assert anonymous.put(url, json={"role": "docs"}, headers=H).status_code == 401
+    assert browser.put(url, json={"role": "docs"}).status_code == 403
+    with httpx.Client(base_url=srv.url, headers=bearer) as token:
+        assert token.put(url, json={"role": "docs"}, headers=H).status_code == 403
+    r = browser.put(url, json={"role": "docs"}, headers=H)
+    assert r.status_code == 200 and r.json()["set_by"] == "owner"
+    member = browser.get("/admin/api/chats").json()["groups"][0]["members"][0]
+    assert (member["role"], member["role_set_by"]) == ("docs", "owner")
+    assert browser.put(url, json={"role": "x" * 41}, headers=H).status_code == 422
+    assert browser.put(url, json={"role": ""}, headers=H).json()["role"] is None
+    assert browser.put(f"/admin/api/chats/members/nope/role", json={"role": "x"}, headers=H).status_code == 404
+    assert browser.delete(f"/admin/api/chats/members/{a['member_id']}", headers=H).status_code == 200
+    assert browser.put(url, json={"role": "docs"}, headers=H).status_code == 409
+
+
+def test_group_role_tool(chatlive):  # noqa: F811
+    j, j2 = api_join(chatlive, sid="s1"), api_join(chatlive, sid="s2")
+    chat = chatlive.service.chat
+    chat.lead_owner(j["member_id"])
+    name2 = chatlive.service.db.scalar("SELECT name FROM chat_members WHERE id=?", (j2["member_id"],))
+
+    async def flow(s):
+        tools = {t.name: t for t in (await s.list_tools()).tools}
+        own = payload(await s.call_tool("group_role", {"member_handle": j2["member_handle"], "role": "docs"}))
+        lead = payload(await s.call_tool("group_role", {"member_handle": j["member_handle"], "role": "tester",
+                                                        "member": name2}))
+        locked = await s.call_tool("group_role", {"member_handle": j2["member_handle"], "role": "x"})
+        dead = await s.call_tool("group_role", {"member_handle": "garbage", "role": "x"})
+        return tools, own, lead, locked, dead
+
+    tools, own, lead, locked, dead = run_session(chatlive, "bot", flow)
+    assert set(tools["group_role"].inputSchema["properties"]) == {"member_handle", "role", "member"}
+    assert own["set_by"] == "self" and lead["set_by"] == "lead"
+    assert locked.isError and "set by the lead developer" in locked.content[0].text
+    assert dead.isError

@@ -787,6 +787,12 @@ All additive; a 0.13.x service ignores them.
   code in quoted text and reply excerpts; `framed_text(message_id, member_id)` for wakes, `read()` and history pass it.
 - **Intent.** `chat_members.intent`: the member's first post (one line, 120 characters), replaced by
   `group_post(intent=true)`.
+- **Role (0.27.0).** `chat_members.role` (one plain line, ≤ 40 characters, no control characters or frame brackets)
+  and `role_set_by` (`self`/`lead`/`owner`, NULL without a role). `ChatService._set_role` checks
+  `ROLE_RANK[setter] >= ROLE_RANK[role_set_by]`, writes a quoted system line (no wake, no mention) and the event
+  `group.member_role_changed`. Callers: `role()` (MCP `group_role`; the caller's row is re-read in the transaction,
+  naming another member needs `is_lead`) and `role_owner()` (`PUT /admin/api/chats/members/{id}/role`). Kept after
+  leaving; shown in `_members`, the join context's member list and the admin roster.
 - **Pause limits.** `chat_members.paused_posts_used` (reset on resume), `chat_groups.paused_posts` (override of
   `server.chat_paused_posts`, `PUT /admin/api/chats/{id}/settings`); `TooMany` → 429 / tool error. `_repend_held`
   queues per member the newest `server.chat_resume_wakes` held wakes again (re-inserted after a notice wake, so the

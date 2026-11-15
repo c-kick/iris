@@ -904,7 +904,7 @@ def _group_out(svc: NotifyService, g: Any, show_text: bool) -> dict[str, Any]:
     for m in svc.db.query("SELECT * FROM chat_members WHERE group_id=? ORDER BY joined_at, rowid", (gid,)):
         v = status_view(m["kind"], m["status"], m["status_at"], m["active_at"], now) if m["left_at"] is None else {}
         members.append({"id": m["id"], "name": m["name"], "kind": m["kind"], "joined_at": m["joined_at"],
-                        "is_lead": bool(m["is_lead"]),
+                        "is_lead": bool(m["is_lead"]), "role": m["role"], "role_set_by": m["role_set_by"],
                         "last_seen_at": m["last_seen_at"], "left_at": m["left_at"], "status": v.get("status"),
                         "status_since": v.get("since"), "quiet_minutes": v.get("quiet_minutes"),
                         "claims": len(claims.get(m["id"], [])), "oldest_claim": (claims.get(m["id"]) or [None])[0],
@@ -1414,6 +1414,27 @@ async def chat_rename_member(member_id: str, body: ChatRenameIn, request: Reques
     _check_browser_mutation(request)
     try:
         return _svc(request).chat.rename_owner(member_id, body.name)
+    except NotFound as e:
+        raise HTTPException(404, str(e)) from e
+    except Conflict as e:
+        raise HTTPException(409, str(e)) from e
+    except Invalid as e:
+        raise HTTPException(422, str(e)) from e
+
+
+class ChatRoleIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    role: str = Field(max_length=200)  # chat.role_owner enforces the real limit (40 after stripping)
+
+
+@router.put("/api/chats/members/{member_id}/role")
+async def chat_role_member(member_id: str, body: ChatRoleIn, request: Request,
+                           client: Client = Depends(admin)) -> dict[str, Any]:
+    """0.27.0: the owner sets or clears (empty) a member's role; it locks it against the lead and the agent."""
+    require_session(client)
+    _check_browser_mutation(request)
+    try:
+        return _svc(request).chat.role_owner(member_id, body.role)
     except NotFound as e:
         raise HTTPException(404, str(e)) from e
     except Conflict as e:
