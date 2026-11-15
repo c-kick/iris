@@ -62,14 +62,22 @@ _OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedire
 
 
 def group_folder(cwd: str) -> str:
-    """realpath of cwd, or the top folder of the git checkout (worktree) it is in."""
+    """realpath of cwd, or the top folder of the git checkout it is in. A linked worktree counts as its main
+    checkout, so a session that works in a worktree stays in the project's chat."""
     real = os.path.realpath(cwd)
     try:
-        out = subprocess.run(["git", "-C", real, "rev-parse", "--show-toplevel"], capture_output=True, text=True,
-                             timeout=3, stdin=subprocess.DEVNULL)
-        top = out.stdout.strip()
-        if out.returncode == 0 and top:
-            return os.path.realpath(top)
+        out = subprocess.run(["git", "-C", real, "rev-parse", "--path-format=absolute", "--show-toplevel",
+                              "--git-common-dir"], capture_output=True, text=True, timeout=3,
+                             stdin=subprocess.DEVNULL)
+        lines = out.stdout.splitlines()
+        if out.returncode == 0 and lines and lines[0]:
+            top = os.path.realpath(lines[0])
+            # the main checkout holds the shared .git directory; a bare repository or a submodule has none
+            common = os.path.realpath(lines[1]) if len(lines) > 1 and lines[1] else ""
+            main = os.path.dirname(common)
+            if os.path.basename(common) == ".git" and main != top and os.path.isdir(main):
+                return main
+            return top
     except (OSError, subprocess.SubprocessError):
         pass
     return real

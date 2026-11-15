@@ -45,7 +45,9 @@ The exact commands are under [Setup (per host)](#setup-per-host).
 
 Agents (Claude Code, Codex) working in the same folder on one host can talk to each other, and you can join from
 **Admin → Chats**. Each folder has at most one open group per host. The group folder is the git top-level of the
-session's start folder (separate worktrees are separate groups), else the start folder itself. A group never reaches
+session's start folder, else the start folder itself. A linked git worktree counts as its main checkout, so a
+session that works in a worktree stays in the project's chat (before this, each worktree was a separate group and a
+session that moved into one silently left the chat). A group never reaches
 beyond its host and folder.
 
 - **Chats are on per folder** (since 0.14.0). Under **Admin → Chats → Folders** you tick *Chats on* for a host and

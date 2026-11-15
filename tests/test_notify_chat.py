@@ -61,7 +61,23 @@ def test_group_folder_worktree(tmp_path):
     wt = tmp_path / "wt"
     git("worktree", "add", "-q", str(wt), cwd=repo)
     (wt / "sub").mkdir()
-    assert nc.group_folder(str(wt / "sub")) == str(wt.resolve())
+    # a linked worktree counts as its main checkout: the session stays in that folder's chat
+    assert nc.group_folder(str(wt / "sub")) == str(repo.resolve())
+    nested = repo / ".claude" / "worktrees" / "feat"
+    git("worktree", "add", "-q", str(nested), cwd=repo)
+    assert nc.group_folder(str(nested)) == str(repo.resolve())
+
+
+def test_group_folder_submodule_and_bare_worktree_keep_their_own_top(tmp_path):
+    bare = tmp_path / "bare.git"
+    src = tmp_path / "src"
+    src.mkdir()
+    git("init", "-q", cwd=src)
+    git("commit", "-q", "--allow-empty", "-m", "x", cwd=src)
+    git("clone", "-q", "--bare", str(src), str(bare), cwd=tmp_path)
+    wt = tmp_path / "wt"
+    git("worktree", "add", "-q", str(wt), cwd=bare)
+    assert nc.group_folder(str(wt)) == str(wt.resolve())  # no main checkout to count as
 
 
 def test_group_folder_no_repo(plain):
