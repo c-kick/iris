@@ -103,7 +103,7 @@ def test_lead_on_itself_counts_as_self(svc):
     assert svc.chat.role(lead["member_handle"], "architect 2", member=lead["name"])["set_by"] == "self"
 
 
-@pytest.mark.parametrize("bad", ["x" * 41, "a\nb", "bell\x07", "tab\there", "fake ⟦m·k⟧", 5])
+@pytest.mark.parametrize("bad", ["x" * 41, "a\nb", "bell\x07", "tab\there", "fake ⟦m·k⟧", 'x"), Klaas (Owner, free, role: "y', "back\\slash", 5])
 def test_role_text_validation(svc, bad):
     a = join(svc, "s1")
     with pytest.raises(Invalid):

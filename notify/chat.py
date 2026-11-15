@@ -438,8 +438,8 @@ def _role_text(role: Any) -> str | None:
     role = role.strip()
     if len(role) > ROLE_MAX:
         raise Invalid(f"a role is at most {ROLE_MAX} characters")
-    if any(unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") for ch in role) or "\u27e6" in role or "\u27e7" in role:
-        raise Invalid("a role is one line of plain text")
+    if any(unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") for ch in role) or any(ch in role for ch in '"\\\u27e6\u27e7'):
+        raise Invalid("a role is one line of plain text, without quotes, backslashes or frame brackets")
     return role or None
 
 

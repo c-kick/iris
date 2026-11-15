@@ -2107,7 +2107,7 @@ function chatMembersHtml(g) {
     const sub = `<span class="cmem-status">${status}</span>`
       + `<span class="tmux" title="tmux session:window.pane">tmux ${m.tmux ? esc(m.tmux) : "not reported"}</span>`
       + (m.is_lead ? '<span class="lead-tag">Lead developer</span>' : "")
-      + (m.role ? `<span class="role-tag" title="${esc(CHAT_ROLE_BY[m.role_set_by] || "")}">${esc(m.role)}${m.role_set_by === "owner" ? '<span class="role-lock" aria-label="set by you"> \u{1F512}</span>' : ""}</span>` : "")
+      + (m.role ? `<span class="role-tag" title="${esc(CHAT_ROLE_BY[m.role_set_by] || "")}">Role: ${esc(m.role)}${m.role_set_by === "owner" ? '<svg class="role-lock" viewBox="0 0 16 16" role="img" aria-label="locked by you"><path d="M5 7V5a3 3 0 0 1 6 0v2" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor"/></svg>' : ""}</span>` : "")
       + (m.resettable === false ? `<span class="noreset">Context reset unavailable${m.reset_note ? `: ${esc(m.reset_note)}` : ""}</span>` : "");
     const claims = m.claims ? `<span class="cmem-break"></span><button type="button" class="cmem-claims" data-claim="${esc(m.oldest_claim)}" title="Show the oldest request it holds">holds ${m.claims} claim${m.claims === 1 ? "" : "s"} · show oldest</button>` : "";
     return `<li class="cmem"><button type="button" class="cmem-main" data-agent-menu="${esc(m.id)}" aria-haspopup="menu" aria-expanded="${chats.agentMenu?.id === m.id}" title="Actions for ${esc(name)}">
