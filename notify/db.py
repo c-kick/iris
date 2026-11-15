@@ -394,6 +394,8 @@ class Database:
         self._add_missing_columns({"chat_members": {"reset_at": "TEXT", "reset_ended_at": "TEXT",
                                                    "context_generation": "INTEGER NOT NULL DEFAULT 0"}})
         self._add_missing_columns({"chat_members": {"is_lead": "INTEGER NOT NULL DEFAULT 0"}})
+        # 0.27.0: a member's free-text role and who set it ('self' | 'lead' | 'owner'; NULL without a role)
+        self._add_missing_columns({"chat_members": {"role": "TEXT", "role_set_by": "TEXT"}})
         # 0.26.0: the owner message an agent's message is for (a message id, or 'outside')
         self._add_missing_columns({"chat_messages": {"serves": "TEXT"},
                                    # the notice that asked for a checkpoint at the current pause (a message id)

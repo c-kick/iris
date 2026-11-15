@@ -425,6 +425,20 @@ def who_push(kind: str | None, name: str | None, member_id: str) -> str:
 
 OPEN_REASON_MAX = 300  # bytes: why an agent opens an ad-hoc group (shown in the invites)
 NAME_REUSE = timedelta(days=7)  # a name is not given again in the same host + folder this soon (when one is left)
+ROLE_MAX = 40  # characters: a member's role is one short line
+ROLE_RANK = {"self": 1, "lead": 2, "owner": 3}  # who may change a role: the same level or higher (no role: 0)
+
+
+def _role_text(role: Any) -> str | None:
+    """A role as stored: stripped, None when empty. Invalid for anything that is not one short plain line."""
+    if not isinstance(role, str):
+        raise Invalid("a role is text")
+    role = role.strip()
+    if len(role) > ROLE_MAX:
+        raise Invalid(f"a role is at most {ROLE_MAX} characters")
+    if any(unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") for ch in role) or "\u27e6" in role or "\u27e7" in role:
+        raise Invalid("a role is one line of plain text")
+    return role or None
 
 
 def status_view(kind: str | None, status: str | None, status_at: str | None, active_at: str | None,
@@ -923,6 +937,63 @@ class Chat:
                                                                  "name": name})
         self.svc._after_commit()
         return {"member_id": member_id, "name": name}
+
+    # ------------------------------------------------------------------ member roles (0.27.0)
+    def role(self, member_handle: str, role: str = "", member: str | None = None) -> dict[str, Any]:
+        """group_role: set or clear (empty) a role. Without member: your own. With member (a name in your chat): only
+        the lead may set another member's role. A role set by a higher level (self < lead < owner) is locked."""
+        me = self.member_from_handle(member_handle)
+        text = _role_text(role)
+        with self.db.tx() as c:
+            if c.execute("SELECT 1 FROM chat_members WHERE id=? AND left_at IS NULL", (me["id"],)).fetchone() is None:
+                raise MemberGone()
+            target = me
+            if member is not None and (not isinstance(member, str) or member.strip().lower() != (me["name"] or "").lower()):
+                name = member.strip() if isinstance(member, str) else ""
+                target = c.execute("SELECT * FROM chat_members WHERE group_id=? AND left_at IS NULL AND lower(name)=lower(?)",
+                                   (me["group_id"], name)).fetchone()
+                if not me["is_lead"]:
+                    raise Invalid("only the lead developer can set another member's role")
+                if target is None:
+                    raise Invalid(f"no member named {name[:40]} in this chat")
+            set_by = "lead" if target["id"] != me["id"] else "self"
+            actor = f"{me['name'] or me['id']}, lead" if set_by == "lead" else (me["name"] or me["id"])
+            out = self._set_role(c, target, text, set_by, actor, me["id"])
+        self.svc._after_commit()
+        return out
+
+    def role_owner(self, member_id: str, role: str) -> dict[str, Any]:
+        """The owner sets or clears (empty) a member's role from the signed-in admin page; it outranks everyone."""
+        text = _role_text(role)
+        with self.db.tx() as c:
+            m = c.execute("SELECT m.*, g.state AS gstate FROM chat_members m JOIN chat_groups g ON g.id=m.group_id"
+                          " WHERE m.id=?", (member_id,)).fetchone()
+            if m is None:
+                raise NotFound("member not found")
+            if m["left_at"] is not None or m["gstate"] != "open":
+                raise Conflict("this member is no longer in the chat")
+            out = self._set_role(c, m, text, "owner", "the owner", "admin-ui")
+        self.svc._after_commit()
+        return out
+
+    def _set_role(self, c: sqlite3.Connection, m: sqlite3.Row, role: str | None, set_by: str, actor: str,
+                  by: str) -> dict[str, Any]:
+        name = m["name"] or m["id"]
+        current, level = m["role"], m["role_set_by"]
+        result = {"member_id": m["id"], "name": m["name"], "role": current, "set_by": level, "changed": False}
+        if role == current:
+            return result
+        if ROLE_RANK[set_by] < ROLE_RANK.get(level or "", 0):
+            higher = "the owner" if level == "owner" else "the lead developer or the owner"
+            raise Conflict(f"{name}'s role was set by {'the owner' if level == 'owner' else 'the lead developer'};"
+                           f" only {higher} can change it")
+        c.execute("UPDATE chat_members SET role=?, role_set_by=? WHERE id=?", (role, set_by if role else None, m["id"]))
+        self._add_message(c, m["group_id"], "system", None,
+                          f"{name}'s role is now {role} (set by {actor})" if role
+                          else f"{name}'s role was cleared (by {actor})")
+        self._event(c, "group.member_role_changed", by, {"group_id": m["group_id"], "member_id": m["id"],
+                                                         "role": role, "set_by": set_by if role else None})
+        return {**result, "role": role, "set_by": set_by if role else None, "changed": True}
 
     # ------------------------------------------------------------------ opt-in folders, presence, ad-hoc groups
     def folder_enabled(self, host: str, folder: str) -> bool:
