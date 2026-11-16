@@ -4,6 +4,7 @@ import { watchSun, nextChange, sunTimes, validPlace } from "./sun.js";
 import { loadAppearance, saveAppearance, APPEARANCE_KEY } from "./appearance.js";
 import { chatMarkdown, chatMentionMarks, chatPlain } from "./chatmd.js";
 import { createTabAlerts } from "./tab-alerts.js";
+import { enterAction, TOUCH_QUERY } from "./compose-keys.js";
 
 const root = document.getElementById("root");
 const dialog = document.getElementById("dialog");
@@ -2956,7 +2957,8 @@ async function chatOpenThread(el, key, keep = false, version = chats.openVersion
   const fyi = form.querySelector("#chat-fyi");
   ta.onkeydown = (e) => {
     if (at.key(e)) return;
-    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
+    // touch keyboards: Enter is a new line and Send sends; hardware keyboards: Enter sends (compose-keys.js)
+    if (enterAction(e, { touch: matchMedia(TOUCH_QUERY).matches }) === "send") { e.preventDefault(); form.requestSubmit(); }
   };
   const files = chatAttach(el, pane, form, ta);
   form.onsubmit = async (e) => {

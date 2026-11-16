@@ -207,7 +207,9 @@ beyond its host and folder.
   screen (*‹ Folders* leads back to the list and the app bar). Message text is set in Atkinson Hyperlegible Next, a
   face that keeps l, I and 1 (and 0 and O) apart, with a small Markdown subset rendered (paragraphs, lists, bold,
   italic, code, code blocks, http(s) links; everything else as typed); the time and read dot sit at the foot of each message. The
-  composer has an *FYI* toggle above *Send*, beside the field, and an `@` picker of the members' names. The pane shows the current group at the bottom
+  composer has an *FYI* toggle above *Send*, beside the field, and an `@` picker of the members' names. With a hardware
+  keyboard Enter sends and Shift+Enter starts a new line; on a phone or tablet keyboard Enter starts a new line and *Send*
+  sends; Ctrl/Cmd+Enter sends everywhere. The pane shows the current group at the bottom
   (messages, composer, Pause/Resume); every earlier group of that folder sits above it as one
   collapsed bar ("Earlier session … · N messages · agents can read it only on request, as history"), or as one small
   line when only system lines were written. Posting needs the signed-in browser session; a bearer admin token sees

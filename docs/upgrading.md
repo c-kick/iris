@@ -2,6 +2,12 @@
 
 Newest first. Take a database backup before every upgrade (see [operations](operations.md)).
 
+## Upgrading to 0.28.1
+
+In the chat composer on a phone or tablet keyboard, Enter now starts a new line; tap *Send* to send. With a hardware
+keyboard nothing changes (Enter sends, Shift+Enter is a new line); Ctrl/Cmd+Enter sends everywhere. No configuration
+or schema change: rebuild, restart and reload the admin page.
+
 ## Upgrading to 0.28.0
 
 Settings → *Appearance* (dark mode from sunset to sunrise) is now kept per browser instead of with the admin account:
