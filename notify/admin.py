@@ -18,7 +18,7 @@ from datetime import timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import __version__, timeline
@@ -1246,6 +1246,47 @@ def _history_decision(request: Request, rid: str, client: Client, approve: bool)
         raise HTTPException(404, str(e)) from e
     except Conflict as e:
         raise HTTPException(409, str(e)) from e
+    return Response(status_code=204)
+
+
+def _join_code_errors(fn: Any) -> Any:
+    try:
+        return fn()
+    except NotFound as e:
+        raise HTTPException(404, str(e)) from e
+    except Invalid as e:
+        raise HTTPException(409, str(e)) from e
+
+
+@router.get("/api/chats/groups/{gid}/join-code")
+async def chat_join_code(gid: str, request: Request, client: Client = Depends(admin)) -> Response:
+    """The group's outside-join code (chat ID and secret). The secret is for the signed-in page only."""
+    require_session(client)
+    svc = _svc(request)
+    _chat_group(svc, gid)
+    code = _join_code_errors(lambda: svc.chat.external.show_code(gid))
+    return JSONResponse({"code": code}, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/api/chats/groups/{gid}/join-code")
+async def chat_join_code_make(gid: str, request: Request, client: Client = Depends(admin)) -> Response:
+    """Create the join code, or replace its secret (the chat ID stays)."""
+    require_session(client)
+    _check_browser_mutation(request)
+    svc = _svc(request)
+    _chat_group(svc, gid)
+    code = _join_code_errors(lambda: svc.chat.external.create_code(gid))
+    return JSONResponse({"code": code}, headers={"Cache-Control": "no-store"})
+
+
+@router.delete("/api/chats/groups/{gid}/join-code", status_code=204)
+async def chat_join_code_delete(gid: str, request: Request, client: Client = Depends(admin)) -> Response:
+    """Stop outside joins for this chat."""
+    require_session(client)
+    _check_browser_mutation(request)
+    svc = _svc(request)
+    _chat_group(svc, gid)
+    svc.chat.external.delete_code(gid)
     return Response(status_code=204)
 
 

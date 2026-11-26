@@ -401,6 +401,7 @@ class Database:
                                    # the notice that asked for a checkpoint at the current pause (a message id)
                                    "chat_groups": {"checkpoint_ask": "TEXT"}})
         self.conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS ix_chat_one_lead ON chat_members(group_id) WHERE is_lead=1")
+        self._add_chat_external()
         if not had_adhoc:  # 0.14.0: a group open at the upgrade stays open as an ad-hoc group until it empties
             self.conn.execute("UPDATE chat_groups SET adhoc=1 WHERE state='open'")
         self._name_open_members()
@@ -457,6 +458,21 @@ class Database:
             c.execute("CREATE INDEX IF NOT EXISTS ix_chat_history_member ON chat_history_requests(member_id, state)")
             c.execute("CREATE TABLE IF NOT EXISTS chat_draft_leases (group_id TEXT NOT NULL REFERENCES chat_groups(id),"
                       " browser_id TEXT NOT NULL, expires_at TEXT NOT NULL, PRIMARY KEY(group_id, browser_id))")
+
+    def _add_chat_external(self) -> None:
+        """0.29.0: outside agents join an open chat by ID and secret (join codes, join requests, external members)."""
+        with self.tx() as c:
+            c.execute("CREATE TABLE IF NOT EXISTS chat_join_codes (group_id TEXT PRIMARY KEY"
+                      " REFERENCES chat_groups(id) ON DELETE CASCADE, public_id TEXT NOT NULL UNIQUE,"
+                      " secret_enc TEXT NOT NULL, secret_sha256 TEXT NOT NULL, created_at TEXT NOT NULL)")
+            c.execute("CREATE TABLE IF NOT EXISTS chat_join_requests (id TEXT PRIMARY KEY, group_id TEXT NOT NULL"
+                      " REFERENCES chat_groups(id) ON DELETE CASCADE, label TEXT NOT NULL, model TEXT, source_ip TEXT,"
+                      " state TEXT NOT NULL CHECK(state IN ('pending','approved','denied','expired','collected')),"
+                      " request_sha256 TEXT NOT NULL, decision_sha256 TEXT, message_id TEXT, member_id TEXT,"
+                      " created_at TEXT NOT NULL, decided_at TEXT, collected_at TEXT)")
+            c.execute("CREATE INDEX IF NOT EXISTS ix_chat_join_requests_group ON chat_join_requests(group_id, state)")
+        self._add_missing_columns({"chat_members": {"external": "INTEGER NOT NULL DEFAULT 0", "label": "TEXT"},
+                                   "chat_wakes": {"wait_id": "TEXT"}})
 
     def _name_open_members(self) -> None:
         """0.14.0: members still in an open group get a name, with a line in the chat ("Claude mem_... is now Wren")."""

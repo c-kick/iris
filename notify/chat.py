@@ -19,7 +19,7 @@ import unicodedata
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from . import chat_files, chat_names
+from . import chat_external, chat_files, chat_names
 from .auth import hash_token
 from .core import SYSTEM_CLIENT, Client, Conflict, Forbidden, Invalid, NotFound, TooMany, external_base
 from .db import dumps, iso, new_id, now_iso, parse_iso, utcnow
@@ -483,6 +483,7 @@ class Chat:
         self.relay_seen: dict[str, tuple[datetime, datetime]] = {}
         self.auto_enable = False  # seam: tests that predate the folder opt-in treat every folder as enabled
         self.files = chat_files.ChatFiles(self)
+        self.external = chat_external.ExternalChat(self)
         # notifications announced by session hooks and not seen yet: (digest, member id, until, chat host); in
         # memory only
         self._expected: list[tuple[str, str, datetime, str]] = []
@@ -1249,6 +1250,8 @@ class Chat:
         c.execute(f"DELETE FROM chat_confirm_requests WHERE group_id IN ({q}) OR member_id IN {mems}", (*gids, *gids))
         c.execute(f"DELETE FROM chat_files WHERE group_id IN ({q})", gids)
         c.execute(f"DELETE FROM chat_draft_leases WHERE group_id IN ({q})", gids)
+        c.execute(f"DELETE FROM chat_join_requests WHERE group_id IN ({q})", gids)
+        c.execute(f"DELETE FROM chat_join_codes WHERE group_id IN ({q})", gids)
         c.execute(f"DELETE FROM chat_messages WHERE group_id IN ({q})", gids)
         c.execute(f"DELETE FROM chat_members WHERE group_id IN ({q})", gids)
         c.execute(f"DELETE FROM chat_groups WHERE id IN ({q})", gids)
@@ -1388,6 +1391,7 @@ class Chat:
                             " AND NOT EXISTS (SELECT 1 FROM chat_draft_leases WHERE group_id=? AND expires_at>?)",
                             (now, group_id, group_id, group_id, now)).rowcount
         if changed:
+            c.execute("DELETE FROM chat_join_codes WHERE group_id=?", (group_id,))  # a closed chat takes no outside joins
             self._add_message(c, group_id, "system", None, "closed")
             self._event(c, "group.closed", by, {"group_id": group_id})
         return bool(changed)
@@ -2669,6 +2673,7 @@ class Chat:
             if not members:
                 with self.db.tx() as c:
                     c.execute("UPDATE chat_groups SET state='closed', closed_at=? WHERE id=?", (iso(now), g["id"]))
+                    c.execute("DELETE FROM chat_join_codes WHERE group_id=?", (g["id"],))
                     self._event(c, "group.closed", "hnl-notify", {"group_id": g["id"]})
             n += 1
         if n:

@@ -100,6 +100,7 @@ def create_app(config: NotifyConfig | None = None, db_path: str | None = None, k
                                                  timeout=httpx.Timeout(20.0, connect=10.0),
                                                  headers={"User-Agent": f"iris/{__version__}"})
         holder["service"] = service
+        service.chat.external.master_key = store.key  # outside-join secrets are stored encrypted with it
         app.state.loop = asyncio.get_running_loop()
         service.loop = app.state.loop  # lets reconfigure() wake the dispatcher from a worker thread
         app.state.service = service

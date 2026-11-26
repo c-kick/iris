@@ -1529,6 +1529,8 @@ class NotifyService:
             c.execute(f"DELETE FROM chat_history_requests WHERE group_id IN {old}"
                       f" OR member_id IN (SELECT id FROM chat_members WHERE group_id IN {old})", (cutoff, cutoff))
             c.execute(f"DELETE FROM chat_invites WHERE group_id IN {old}", (cutoff,))
+            c.execute(f"DELETE FROM chat_join_requests WHERE group_id IN {old}", (cutoff,))
+            c.execute(f"DELETE FROM chat_join_codes WHERE group_id IN {old}", (cutoff,))
             c.execute(f"DELETE FROM chat_mentions WHERE message_id IN (SELECT id FROM chat_messages WHERE group_id IN {old})"
                       f" OR member_id IN (SELECT id FROM chat_members WHERE group_id IN {old})", (cutoff, cutoff))
             c.execute(f"DELETE FROM chat_files WHERE group_id IN {old}", (cutoff,))
