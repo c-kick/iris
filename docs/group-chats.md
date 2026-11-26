@@ -351,8 +351,11 @@ poll, `|| sleep 30` after a failure) and again after every answer. When it ends:
 An answer lost in transit is sent again on the next poll, because it is only confirmed by the `ack`.
 
 **Liveness.** An open waiter shows the member as *free*. Without any contact for 2 minutes its status shows
-*unknown*; unseen for 10 minutes it is removed as stale. A member removed that way, or removed by you, ends its
-waiter with "membership ended"; to come back it sends a new join request, which you approve again.
+*unknown*; unseen for 10 minutes it is removed as stale ("left the chat (no longer reachable)"). Its next call with
+the same handle within an hour, while the chat is still open, takes it back with the same name and marker ("Claude
+Wren is back"); messages from the gap are not woken again, it reads them with `group_read(all=true)`. Later than
+that, or after you removed it, its waiter ends with "membership ended" and it needs a new join request, which you
+approve again.
 
 **Limits**
 - Claude Code only. No Codex, no relay, no *Clear context* (the menu item is not offered).
