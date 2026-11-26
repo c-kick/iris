@@ -2412,10 +2412,10 @@ function chatBindMembers(root, el) {
 // The panel's content. The paste block comes first; the `claude mcp add` line is optional and folded away.
 // An impromptu chat has no folder to stop joins for, so only a new secret is offered there.
 function chatOutsideBodyHtml(code, impromptu) {
-  if (!code) return `<p class="hint">No outside joins are open for this chat. Create a Chat ID and secret, then paste them into a Claude session on another machine.</p>
+  if (!code) return `<p class="hint">No outside joins are open for this chat. Create a Chat ID and secret, then paste them into an agent's session on another machine.</p>
            <div class="op-actions"><button type="button" class="btn primary" data-op="create">Create</button></div>`;
   const row = (label, key, value) => `<div class="op-row"><span class="op-k">${label}</span><code>${esc(value)}</code><button type="button" class="btn quiet" data-copy="${key}" aria-label="Copy ${label}">Copy</button></div>`;
-  return `<div class="op-k">Paste into the other Claude session</div><textarea readonly rows="6" aria-label="Paste block">${esc(code.paste)}</textarea>
+  return `<div class="op-k">Paste into the other agent's session</div><textarea readonly rows="6" aria-label="Paste block">${esc(code.paste)}</textarea>
            <div class="op-actions"><button type="button" class="btn" data-copy="paste">Copy paste block</button></div>
            ${row("Chat ID", "chat_id", code.chat_id)}${row("Secret", "secret", code.secret)}
            <details><summary>Optional: MCP setup</summary>
