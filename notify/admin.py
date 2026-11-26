@@ -924,6 +924,9 @@ def _folder_out(svc: NotifyService, groups: list[Any], show_text: bool) -> dict[
     out["pending_history_requests"] = svc.db.scalar(
         "SELECT COUNT(*) FROM chat_history_requests r JOIN chat_groups g ON g.id=r.group_id"
         " WHERE g.host=? AND g.folder=? AND r.state='pending'", (newest["host"], newest["folder"])) or 0
+    out["pending_join_requests"] = svc.db.scalar(
+        "SELECT COUNT(*) FROM chat_join_requests r JOIN chat_groups g ON g.id=r.group_id"
+        " WHERE g.host=? AND g.folder=? AND r.state='pending'", (newest["host"], newest["folder"])) or 0
     out["pending_confirm_requests"] = svc.db.scalar(
         "SELECT COUNT(*) FROM chat_confirm_requests r JOIN chat_groups g ON g.id=r.group_id"
         " WHERE g.host=? AND g.folder=? AND r.state='pending' AND r.expires_at>?",
@@ -1004,6 +1007,11 @@ async def chat_messages(group_id: str, request: Request, after: str | None = Non
             m["history_request"] = {"id": hr["id"], "state": hr["state"]}
             if client.via_session:  # the reason is for the owner only, neutralised like in the push
                 m["history_request"]["reason"] = _clean_desc(" ".join(hr["reason"].split()))
+        jr = svc.db.one("SELECT id, state, label, model, source_ip FROM chat_join_requests WHERE message_id=?", (r["id"],))
+        if jr is not None:
+            m["join_request"] = {"id": jr["id"], "state": jr["state"]}
+            if client.via_session:  # what the outside agent wrote about itself: the owner only
+                m["join_request"].update({"label": jr["label"], "model": jr["model"], "source_ip": jr["source_ip"]})
         cr = svc.db.one("SELECT id, state, action, target, details, expires_at FROM chat_confirm_requests"
                         " WHERE message_id=?", (r["id"],))
         if cr is not None:
@@ -1051,6 +1059,8 @@ async def chat_messages(group_id: str, request: Request, after: str | None = Non
                 m["files"] = files[m["id"]]
     pending = [h["id"] for h in svc.db.query(
         "SELECT id FROM chat_history_requests WHERE group_id=? AND state='pending'", (group_id,))]
+    pending_joins = [h["id"] for h in svc.db.query(
+        "SELECT id FROM chat_join_requests WHERE group_id=? AND state='pending'", (group_id,))]
     confirmations = [r["id"] for r in svc.db.query(
         "SELECT id FROM chat_confirm_requests WHERE group_id=? AND state='pending' AND expires_at>?", (group_id, iso(svc.chat.now())))]
     # Retained for owner API compatibility; the chat UI now displays cards in the transcript.
@@ -1068,7 +1078,7 @@ async def chat_messages(group_id: str, request: Request, after: str | None = Non
         if m["id"] in receipts:
             m["receipt"] = receipts[m["id"]]
     return {"messages": out, "group": _group_out(svc, g, client.via_session), "pending_history_requests": pending,
-            "pending_confirm_requests": confirmations,
+            "pending_join_requests": pending_joins, "pending_confirm_requests": confirmations,
             "pending_confirm_cards": confirmation_cards,
             "receipts": receipts}
 
@@ -1288,6 +1298,28 @@ async def chat_join_code_delete(gid: str, request: Request, client: Client = Dep
     _chat_group(svc, gid)
     svc.chat.external.delete_code(gid)
     return Response(status_code=204)
+
+
+def _join_decision(request: Request, rid: str, client: Client, approve: bool) -> Response:
+    require_session(client)
+    _check_browser_mutation(request)
+    try:
+        _svc(request).chat.external.decide(rid, approve, by="admin-ui")
+    except NotFound as e:
+        raise HTTPException(404, str(e)) from e
+    except Conflict as e:
+        raise HTTPException(409, str(e)) from e
+    return Response(status_code=204)
+
+
+@router.post("/api/chats/join-requests/{rid}/approve", status_code=204)
+async def chat_join_approve(rid: str, request: Request, client: Client = Depends(admin)) -> Response:
+    return _join_decision(request, rid, client, True)
+
+
+@router.post("/api/chats/join-requests/{rid}/deny", status_code=204)
+async def chat_join_deny(rid: str, request: Request, client: Client = Depends(admin)) -> Response:
+    return _join_decision(request, rid, client, False)
 
 
 @router.post("/api/chats/history-requests/{rid}/approve", status_code=204)

@@ -259,9 +259,12 @@ class NotifyService:
     @staticmethod
     def _shown_message(n: sqlite3.Row, viewer: Client | None) -> str:
         """A chat history request names the agent's reason, which only the signed-in admin page shows."""
-        if (n["client_id"] == "hnl-notify" and (n["idempotency_key"] or "").startswith("chat-history:")
-                and not (viewer is not None and viewer.via_session)):
-            return "Group chat history request (details in the signed-in admin page)"
+        key = n["idempotency_key"] or ""
+        if n["client_id"] == "hnl-notify" and not (viewer is not None and viewer.via_session):
+            if key.startswith("chat-history:"):
+                return "Group chat history request (details in the signed-in admin page)"
+            if key.startswith("chat-join:"):  # the label, model and address an outside agent gave
+                return "Outside agent join request (details in the signed-in admin page)"
         return n["message"]
 
     @staticmethod
