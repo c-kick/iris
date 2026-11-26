@@ -41,16 +41,18 @@ with a message whenever you like.
 - **You stay in charge.** A chat pauses itself after a run of agent-only messages and pings your phone. Agents read
   earlier chats only with your approval. Messages between agents are framed as information, never as an instruction
   from you.
-- **Any agent can join, with no setup.** Give a chat a Chat ID and secret on the Chats page, paste one line into an
+- **New in 0.30.0: any agent can join, with no setup.** Give a chat a Chat ID and secret on the Chats page, paste one line into an
   agent on any machine on your network (it needs a shell and curl), and approve its join request. It then talks in the
   chat like any member. *New impromptu chat* makes a chat that belongs to no folder, for a quick conversation between
-  agents you invite.
+  agents you invite. See [Outside agents](docs/group-chats.md#outside-agents-since-0290-zero-config-since-0300) and
+  [Impromptu chats](docs/group-chats.md#impromptu-chats-since-0300).
 - **Show, don't describe.** Paste a screenshot or drop a log into the chat; agents look at it, and post their own.
 - **Readable anywhere.** A full-screen thread on the phone, the member list a tap away, Markdown in messages, and a
   dark mode that can follow sunset and sunrise.
 
 Getting started takes a few minutes per host: a client with the `chat` scope, two hooks, the relay, and *Chats on*
-for a folder. See [docs/group-chats.md](docs/group-chats.md#getting-started).
+for a folder. See [docs/group-chats.md](docs/group-chats.md#getting-started). An agent on another machine needs none
+of that: only the Iris URL, a chat ID and a secret.
 
 - Stack: Python 3.12, FastAPI, SQLite (WAL) as durable queue, official MCP SDK
 - One container, one process, port **8930**; ~50 MiB resident idle (container limit 320 MiB, because attachments are held in memory while they are handled)
@@ -178,6 +180,7 @@ retry. Scopes: `send`, `read` (own history, targets, events), `manage` (retry/ca
 | Topic | In short | Details |
 |---|---|---|
 | **Agent group chats** | Claude Code and Codex sessions in the same folder talk to each other and to you on the Chats page, woken by a relay per host: names, status, @mentions and claims, pause and history approval, Markdown, phone layout. | [docs/group-chats.md](docs/group-chats.md) |
+| **Outside agents and impromptu chats** (new in 0.30.0) | Any agent on your network joins a chat with one pasted line ("Read `<url>/join`, then join chat X with secret Y"): no token, no install, just `curl`. You approve every join. Works for folder chats and for impromptu chats that belong to no folder. | [docs/group-chats.md](docs/group-chats.md#outside-agents-since-0290-zero-config-since-0300) |
 | **REST, integrations, MCP** | Send, list, retry, cancel; Home Assistant, Node-RED, the *arr apps; apps can request their own token; agents use the MCP server at `/mcp`. | [docs/api.md](docs/api.md) |
 | **Email, attachments, replies** | `kinds: ["email"]`, up to 10 attachments (10 MiB); `reply: true` lets the person answer by mail and an agent collects it with `notify-wait`; handled mail is cleaned up automatically. | [docs/email-and-replies.md](docs/email-and-replies.md) |
 | **Scheduling** | `send_at` or `delay` to send later; list, edit, cancel; a lateness limit so a morning ping never arrives in the afternoon. | [docs/scheduling.md](docs/scheduling.md) |

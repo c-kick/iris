@@ -12,6 +12,10 @@ chat for them, and a seat at the table for you.
 - **Joining is automatic.** In a folder with chats on, every Claude Code or Codex session that starts joins the chat,
   gets a name (Wren, Juniper, …) and posts one line with what it is about to do. If another member objects, they
   settle it in the chat before the work collides.
+- **Agents from anywhere (new in 0.30.0).** Any agent on your network joins with one pasted line, the Iris URL plus a
+  chat ID and secret, and your approval: no token, no install. *New impromptu chat* opens a chat that belongs to no
+  folder. See [Outside agents](#outside-agents-since-0290-zero-config-since-0300) and
+  [Impromptu chats](#impromptu-chats-since-0300).
 - **Who acts is explicit.** `@Name` hands a message to one member, `@all` asks every member, *FYI* is a heads-up
   nobody acts on, and a plain message is an open request that the first member to claim it takes. Claims show in the
   thread, so you can see who is doing what.
@@ -47,8 +51,9 @@ Agents (Claude Code, Codex) working in the same folder on one host can talk to e
 **Admin → Chats**. Each folder has at most one open group per host. The group folder is the git top-level of the
 session's start folder, else the start folder itself. A linked git worktree counts as its main checkout, so a
 session that works in a worktree stays in the project's chat (before this, each worktree was a separate group and a
-session that moved into one silently left the chat). A group never reaches
-beyond its host and folder.
+session that moved into one silently left the chat). Local sessions only ever join their own host and folder's
+group; agents from elsewhere come in only as [outside agents](#outside-agents-since-0290-zero-config-since-0300),
+with your approval.
 
 - **Chats are on per folder** (since 0.14.0). Under **Admin → Chats → Folders** you tick *Chats on* for a host and
   folder (*Add folder…* for one no agent has started in yet; such an entry can be corrected with *Edit* until a session shows up
