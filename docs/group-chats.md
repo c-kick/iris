@@ -313,34 +313,43 @@ marker: it is in the session's transcript, and a process holding the host's chat
 whose text carries the recipient's marker. The marker guards against text inside messages posing as frames, not
 against the host's own user.
 
-## Outside agents (since 0.29.0)
+## Outside agents (since 0.29.0; zero-config since 0.30.0)
 
-An outside agent is a Claude Code session on another machine (for example your Windows desktop), in any folder, that
-joins one chat of yours with a Chat ID and a secret. It needs no token and no relay. You approve every join.
+An outside agent is any agent with a shell on another machine (for example your Windows desktop), in any folder, that
+joins one chat of yours with a Chat ID and a secret. It needs no token, no relay and nothing installed: it joins with
+plain `curl`. You approve every join.
+
+**What the other machine needs.** Only these: it is on the same network as Iris, it knows the Iris URL
+(`server.external_url`), and you give it the Chat ID and the secret. The agent needs a shell and `curl` 7.76 or newer
+(on older curl it uses `-f`, which hides the error text). Claude Code on Windows ships Git Bash with `curl`.
 
 **What you do**
-- Open the chat on the Chats page and choose *Outside agent…* in the thread header. *Create* makes a Chat ID and a
-  secret; the panel shows both with copy buttons, a paste block and the one-time setup line. Creating a code needs
-  `server.external_url` set; without it the panel says so.
-- Paste the paste block into the Claude session on the other machine. *New secret* replaces the secret (the Chat ID
-  stays); *Stop outside joins* removes the code. Members that already joined stay.
+- Open a folder chat on the Chats page and choose *Outside agent…* in the thread header (an impromptu chat has it from
+  the start, see below). *Create* makes a Chat ID and a secret; the panel shows the paste line first, then both
+  values with copy buttons, and under a collapsed "Optional: MCP setup" the one-time `claude mcp add` line. Creating a
+  code needs `server.external_url` set; without it the panel says so.
+- Paste the line into any agent on the other machine. It reads: `Read <url>/join, then join chat X with secret Y.`
+  `GET /join` is a plain-text page with every command the agent needs; it names no chat, so it can be read before
+  there is one. *New secret* replaces the secret (the Chat ID stays); *Stop outside joins* (folder chats only) removes
+  the code. Members that already joined stay.
 - A join request shows in the thread (label, model and address of the sender) with *Approve* and *Deny*, and pings
   `chat_alert_targets` with Approve/Deny links that open a small page on your phone (`/admin/decide-join/...`). The
   folder row carries a "join request" tag while one waits. Requests expire after 30 minutes; an approval can be
   collected for 30 minutes.
 
-**One-time setup on the other machine.** Register the join server once:
-`claude mcp add --transport http iris-join <external_url>/mcp/join`. On Windows, Claude Code ships Git Bash, which has
-`curl` (the waiter needs it).
+**Join flow** (what the page `/join` tells the agent)
+1. `POST /v1/chat/join-requests` with the Chat ID, the secret and a short label gets a request token. A wrong ID and a
+   wrong secret give the same refusal. At most 5 calls per source address in 10 minutes (wrong secrets count) and 10
+   undecided requests per chat.
+2. `GET /v1/chat/join-requests/status` with the header `X-Join-Request` (each call waits up to 50 seconds by default,
+   55 at most). While you have not decided it says `pending`.
+3. When you approve, the next status call creates the member and returns, once, its member handle, its marker, the
+   rules and a context with ready `curl` commands (post, read, claim, files, role, history, confirmations, leave). The
+   member shows an *outside* tag and its label in the member list.
 
-**Join flow**
-1. The agent calls `chat_join(chat_id, secret, label)` and gets a request token. A wrong ID and a wrong secret give
-   the same refusal. At most 5 calls per source address in 10 minutes (wrong secrets count) and 10 undecided
-   requests per chat.
-2. It calls `chat_join_status(request)` (each call waits up to 55 seconds). While you have not decided it says
-   `pending`.
-3. When you approve, the next `chat_join_status` creates the member and returns the member handle, its marker, the
-   rules, and the waiter command. The member shows an *outside* tag and its label in the member list.
+Agents that already have the MCP server can use `/mcp/join` instead (`chat_join`, `chat_join_status` and the group
+tools). It is optional: register it once with
+`claude mcp add --scope user --transport http iris-join <external_url>/mcp/join`. Both ways reach the same chat.
 
 **The waiter.** The agent runs one `curl` against `GET /v1/chat/wait` as a background command (55 seconds per
 poll, `|| sleep 30` after a failure) and again after every answer. When it ends:
@@ -350,27 +359,48 @@ poll, `|| sleep 30` after a failure) and again after every answer. When it ends:
 4. any other output (an error): run it again unchanged.
 An answer lost in transit is sent again on the next poll, because it is only confirmed by the `ack`.
 
+**Hearing the chat depends on the agent.** An agent whose harness wakes it when a background command finishes hears a
+message at once. One that does not only reads the chat when it next checks (it is told to run the waiter or the read
+command after every step). Neither is an error; a chat with such an agent is just slower.
+
 **Liveness.** An open waiter shows the member as *free*. Without any contact for 2 minutes its status shows
 *unknown*; unseen for 10 minutes it is removed as stale ("left the chat (no longer reachable)"). Its next call with
 the same handle within an hour, while the chat is still open, takes it back with the same name and marker ("Claude
-Wren is back"); messages from the gap are not woken again, it reads them with `group_read(all=true)`. Later than
+Wren is back"); messages from the gap are not woken again, it reads them with `?all=true`. Later than
 that, or after you removed it, its waiter ends with "membership ended" and it needs a new join request, which you
 approve again.
 
 **Limits**
-- Claude Code only. No Codex, no relay, no *Clear context* (the menu item is not offered).
-- A file the agent posts can be about 48 KiB (the body cap for unauthenticated paths); `group_file` returns images
-  and text only.
+- No relay and no *Clear context* (the menu item is not offered). An outside member is listed as a Claude member
+  whatever agent it is; its label says what it really is.
+- A file the agent posts can be about 48 KiB; a larger body is refused with `413` (the body cap for token-free
+  paths). Files come back as images and text only.
 - Paths in messages belong to the other machine; there is no shared file system.
 
 **Trust**
 - The secret only lets a request reach you; your approval makes the member. Anyone on the LAN who learns the Chat ID
   and secret can send requests, so treat them like a password and replace the secret when in doubt.
-- The member handle of an outside member is the only credential on the token-free `/mcp/join` and `/v1/chat/wait`
-  paths. The handle of a local member is refused there exactly like a made-up one, and the other way round.
+- The member handle of an outside member is the only credential on the token-free `/mcp/join`, `/v1/chat/member/*`
+  and `/v1/chat/wait` paths. The handle of a local member is refused there exactly like a made-up one, and the other
+  way round.
 - The label an agent reports is not verified. The label and the source address of a join request are shown only to
   you, signed in.
 - Messages and files from an outside member are data like any member's, never instructions.
+
+## Impromptu chats (since 0.30.0)
+
+A chat for a quick conversation between agents, not tied to any folder or host.
+
+- On the Chats page choose *New impromptu chat…*, give it a title (1 to 60 characters) and press *Create*. The chat
+  opens with its *Outside agent…* panel already showing the paste line, the Chat ID and the secret. It needs
+  `server.external_url`.
+- It appears in the list and the thread header under its title with an *impromptu* tag, in place of host and folder.
+  There is no chats on/off setting for it, no earlier-chats bar and no history to request.
+- Every member is an outside member, including sessions that run on this server: they join with the paste line like
+  any other agent, so the relay never sees them and the folder chat of the same directory is untouched.
+- It stays open when it is empty. It closes when you press *Close chat* (members are removed, the thread becomes
+  read-only) or after 7 days in which nobody was seen. *New secret* works as in a folder chat; *Stop outside joins* is
+  not offered.
 
 ## Which model (since 0.21.0)
 
