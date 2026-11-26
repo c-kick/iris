@@ -37,6 +37,8 @@ JOIN_RATE_WINDOW = timedelta(minutes=10)  # ... in this time (wrong secrets coun
 JOIN_PENDING_MAX = 10  # undecided requests per chat
 LABEL_MAX = 80
 WAIT_SECONDS = 55
+STAMP_SECONDS = 60  # a parked waiter refreshes last_seen_at at most this often
+EXTERNAL_GONE = ("membership ended: you are no longer in this chat; ask the owner for a new chat ID and secret")
 STALE_SECONDS = 600  # an outside member not seen this long is gone (the relay's 180 s does not apply to it)
 UNKNOWN_SECONDS = 120  # no contact this long: its status shows unknown
 
@@ -56,6 +58,7 @@ class ExternalChat:
         self._joins: dict[str, list[datetime]] = {}
         # member id -> open waiter connections (the waiter, Task 4, keeps it); such a member is "free"
         self.waiting: dict[str, int] = {}
+        self.generation: dict[str, int] = {}  # member id -> its newest wait call; an older parked one gives way
 
     @property
     def db(self):
@@ -371,3 +374,80 @@ class ExternalChat:
             for r in quiet:
                 if not self.waiting.get(r["id"]):
                     c.execute("UPDATE chat_members SET status=NULL, status_at=NULL WHERE id=?", (r["id"],))
+
+    # ------------------------------------------------------------------ the waiter
+    def _confirm_ack(self, member_id: str, ack: str) -> None:
+        """The agent got the answer with this wait id: those wakes are delivered (claimed, or in any case not yet
+        final), and its read mark moves past them."""
+        with self.db.tx() as c:
+            rows = c.execute("SELECT id FROM chat_wakes WHERE member_id=? AND wait_id=? AND state IN ('claimed','pending')"
+                             " ORDER BY rowid", (member_id, ack)).fetchall()
+            for w in rows:
+                self.chat._confirm_wake(c, w["id"])
+        if rows:
+            self.chat.svc._after_commit()
+
+    def _claim_batch(self, member_id: str) -> tuple[list[Any], str] | None:
+        """All wakes this member is owed: its claimed, unacknowledged ones again (the answer may have been lost) and
+        every pending one, under a new wait id. The pause rule is the relay's: held while paused, system lines pass."""
+        now = iso(self.chat.now())
+        with self.db.tx() as c:
+            rows = c.execute(
+                "SELECT w.* FROM chat_wakes w JOIN chat_members m ON m.id=w.member_id JOIN chat_groups g ON g.id=m.group_id"
+                " WHERE w.member_id=? AND m.left_at IS NULL AND (g.paused=0 OR"
+                " (SELECT author FROM chat_messages WHERE id=w.message_id)='system') AND"
+                " ((w.state='claimed' AND w.waiter_id=?) OR (w.state='pending' AND (w.retry_after IS NULL OR w.retry_after<=?)))"
+                " ORDER BY w.rowid", (member_id, f"ext:{member_id}", now)).fetchall()
+            if not rows:
+                return None
+            wait_id = new_id("wt")
+            for w in rows:
+                c.execute("UPDATE chat_wakes SET state='claimed', waiter_id=?, claimed_at=?, wait_id=? WHERE id=?",
+                          (f"ext:{member_id}", now, wait_id, w["id"]))
+            c.execute("UPDATE chat_members SET status='busy', status_at=?, active_at=? WHERE id=?", (now, now, member_id))
+        self.chat.svc._after_commit()
+        return rows, wait_id
+
+    async def wait(self, handle: str, timeout: float, ack: str | None = None) -> tuple[str, str] | None:
+        """GET /v1/chat/wait: (text, wait id) for the messages that arrived, None at the timeout or when a newer wait
+        of the same member took over. MemberGone when the member is not (or no longer) in an open chat."""
+        row = self.check(handle, tool_call=False)
+        mid = row["id"]
+        gen = self.generation[mid] = self.generation.get(mid, 0) + 1
+        if gen > 1:
+            self.chat.svc.bus.notify()  # the older parked call gives way now, not at its next poll
+        self.waiting[mid] = self.waiting.get(mid, 0) + 1
+        try:
+            now = iso(self.chat.now())
+            with self.db.tx() as c:  # a waiter is open: free (unless it works, which a tool call shows)
+                c.execute("UPDATE chat_members SET status='free', status_at=CASE WHEN status='free' THEN status_at"
+                          " ELSE ? END WHERE id=?", (now, mid))
+            if ack:
+                self._confirm_ack(mid, ack)
+            deadline = time.monotonic() + max(0.0, min(timeout, float(WAIT_SECONDS)))
+            stamped = time.monotonic()
+            while True:
+                if self.generation.get(mid) != gen:
+                    return None
+                live = self.db.one("SELECT m.left_at, g.state FROM chat_members m JOIN chat_groups g ON g.id=m.group_id"
+                                   " WHERE m.id=?", (mid,))
+                if live is None or live["left_at"] is not None or live["state"] != "open":
+                    from .chat import MemberGone
+                    raise MemberGone()
+                got = self._claim_batch(mid)
+                if got is not None:
+                    rows, wait_id = got
+                    text = "\n\n".join(self.chat.framed_text(w["message_id"], mid) for w in rows)
+                    return f"{text}\n\nack: {wait_id}", wait_id
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    return None
+                if time.monotonic() - stamped >= STAMP_SECONDS:  # a plain write: the bus fires on every commit
+                    stamped = time.monotonic()
+                    with self.db.tx() as c:
+                        c.execute("UPDATE chat_members SET last_seen_at=? WHERE id=?", (iso(self.chat.now()), mid))
+                await self.chat.svc.bus.wait(min(left, 5.0))
+        finally:
+            self.waiting[mid] = self.waiting.get(mid, 1) - 1
+            if self.waiting[mid] <= 0:
+                self.waiting.pop(mid, None)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
 from datetime import timedelta
 
 import httpx
@@ -856,3 +857,215 @@ def test_admin_member_json_for_external(adm2):
     assert m["reset_note"] == "outside agent"
     mb = mem(httpx.get(f"{srv.url}/admin/api/chats/{j['group_id']}/messages", headers=bearer).json())
     assert mb["external"] is True and mb["label"] is None
+
+
+# ---------------------------------------------------------------- Task 4: the waiter
+
+def wait(s, e, timeout=0, ack=None):
+    return asyncio.run(s.chat.external.wait(e["member_handle"], timeout, ack))
+
+
+def wake_state(s, mid, msg):
+    return s.db.scalar("SELECT state FROM chat_wakes WHERE member_id=? AND message_id=?", (mid, msg))
+
+
+def test_wait_delivers_and_ack_confirms(ext):
+    s, _ = ext
+    j, code = open_chat(s)
+    e = outsider(s, code)
+    eid = mid_of(s, e)
+    msg = s.chat.post_owner(j["group_id"], "ship it")["message_id"]
+    text, wid = wait(s, e)
+    assert "ship it" in text and e["marker"] in text and wid.startswith("wt_")
+    assert re.search(r"^ack: wt_\w+$", text.splitlines()[-1]) and text.splitlines()[-1] == f"ack: {wid}"
+    assert wake_state(s, eid, msg) == "claimed"
+    assert wait(s, e, ack=wid) is None
+    assert wake_state(s, eid, msg) == "delivered"
+    rowid = s.db.scalar("SELECT rowid FROM chat_messages WHERE id=?", (msg,))
+    assert s.db.scalar("SELECT last_read_rowid FROM chat_members WHERE id=?", (eid,)) >= rowid
+    assert s.chat.read(e["member_handle"])["messages"] == []
+
+
+def test_slow_agent_no_duplicate(ext):
+    s, clock = ext
+    j, code = open_chat(s)
+    e = outsider(s, code)
+    eid = mid_of(s, e)
+    msg = s.chat.post_owner(j["group_id"], "long job")["message_id"]
+    text, wid = wait(s, e)
+    clock["t"] += timedelta(seconds=130)
+    seen(s, j["member_id"], clock["t"])
+    s.chat.sweep()
+    assert wake_state(s, eid, msg) == "claimed"  # the 120 s return-to-pending leaves outside claims alone
+    assert wait(s, e, ack=wid) is None  # nothing twice
+    assert wake_state(s, eid, msg) == "delivered"
+    assert s.db.scalar("SELECT COUNT(*) FROM chat_wakes WHERE member_id=? AND state='delivered'", (eid,)) == 1
+
+
+def test_ack_matches_by_wait_id_in_any_state(ext):
+    s, _ = ext
+    j, code = open_chat(s)
+    e = outsider(s, code)
+    eid = mid_of(s, e)
+    msg = s.chat.post_owner(j["group_id"], "x")["message_id"]
+    text, wid = wait(s, e)
+    with s.db.tx() as c:  # back to pending, as an older build's sweep would have done
+        c.execute("UPDATE chat_wakes SET state='pending', waiter_id=NULL WHERE member_id=?", (eid,))
+    assert wait(s, e, ack=wid) is None
+    assert wake_state(s, eid, msg) == "delivered"
+    other = outsider(s, code)  # another member's ack id does nothing
+    m2 = s.chat.post_owner(j["group_id"], "y")["message_id"]
+    t2, w2 = wait(s, e)
+    assert wait(s, other, ack=w2) is not None or wake_state(s, eid, m2) == "claimed"
+    assert wake_state(s, eid, m2) == "claimed"
+
+
+def test_lost_answer_redelivered(ext):
+    s, _ = ext
+    j, code = open_chat(s)
+    e = outsider(s, code)
+    eid = mid_of(s, e)
+    msg = s.chat.post_owner(j["group_id"], "important")["message_id"]
+    t1, w1 = wait(s, e)
+    t2, w2 = wait(s, e)  # the answer never arrived: no ack
+    assert "important" in t2 and w2 != w1 and t2.splitlines()[-1] == f"ack: {w2}"
+    assert wake_state(s, eid, msg) == "claimed"
+    assert wait(s, e, ack=w2) is None
+    assert wake_state(s, eid, msg) == "delivered"
+
+
+def test_wait_timeout_returns_none_and_status_free_while_parked(ext):
+    s, _ = ext
+    j, code = open_chat(s)
+    e = outsider(s, code)
+    eid = mid_of(s, e)
+
+    async def main():
+        t = asyncio.ensure_future(s.chat.external.wait(e["member_handle"], 0.3, None))
+        await asyncio.sleep(0.1)
+        with s.db.tx() as c:
+            during = [m["status"] for m in s.chat._members(c, j["group_id"]) if m["member_id"] == eid]
+        assert s.chat.external.waiting[eid] == 1
+        return during, await t
+
+    during, got = asyncio.run(main())
+    assert during == ["free"] and got is None
+    assert eid not in s.chat.external.waiting
+
+
+def test_second_waiter_supersedes_first(ext):
+    s, _ = ext
+    j, code = open_chat(s)
+    e = outsider(s, code)
+
+    async def main():
+        first = asyncio.ensure_future(s.chat.external.wait(e["member_handle"], 5, None))
+        await asyncio.sleep(0.1)
+        second = asyncio.ensure_future(s.chat.external.wait(e["member_handle"], 5, None))
+        t0 = time.monotonic()
+        assert await asyncio.wait_for(first, 3) is None
+        assert time.monotonic() - t0 < 2
+        s.chat.post_owner(j["group_id"], "for the newest")
+        got = await asyncio.wait_for(second, 3)
+        return got
+
+    got = asyncio.run(main())
+    assert "for the newest" in got[0]
+    assert s.db.scalar("SELECT COUNT(*) FROM chat_wakes WHERE member_id=? AND state='claimed'", (mid_of(s, e),)) == 1
+
+
+def test_parked_waiter_stamps_rarely(ext):
+    s, clock = ext
+    j, code = open_chat(s)
+    e = outsider(s, code)
+    eid = mid_of(s, e)
+
+    async def main():
+        t = asyncio.ensure_future(s.chat.external.wait(e["member_handle"], 1.5, None))
+        await asyncio.sleep(0.1)
+        base = s.db.scalar("SELECT last_seen_at FROM chat_members WHERE id=?", (eid,))
+        clock["t"] += timedelta(seconds=30)
+        for _ in range(50):
+            s.chat.svc.bus.notify()
+            await asyncio.sleep(0.01)
+        mid = s.db.scalar("SELECT last_seen_at FROM chat_members WHERE id=?", (eid,))
+        await t
+        return base, mid
+
+    base, mid = asyncio.run(main())
+    assert mid == base  # no write per notify
+
+
+def test_wait_returns_on_post(ext):
+    s, _ = ext
+    j, code = open_chat(s)
+    e = outsider(s, code)
+
+    async def main():
+        t = asyncio.ensure_future(s.chat.external.wait(e["member_handle"], 5, None))
+        await asyncio.sleep(0.2)
+        s.chat.post_owner(j["group_id"], "hey")
+        t0 = time.monotonic()
+        got = await asyncio.wait_for(t, 3)
+        return got, time.monotonic() - t0
+
+    got, took = asyncio.run(main())
+    assert "hey" in got[0] and took < 1.5
+
+
+def _gone_within(s, e, act, limit=6):
+    async def main():
+        t = asyncio.ensure_future(s.chat.external.wait(e["member_handle"], 10, None))
+        await asyncio.sleep(0.2)
+        t0 = time.monotonic()
+        act()
+        with pytest.raises(MemberGone):
+            await asyncio.wait_for(t, limit)
+        return time.monotonic() - t0
+
+    assert asyncio.run(main()) < limit
+
+
+def test_wait_ends_when_member_removed(ext):
+    s, _ = ext
+    j, code = open_chat(s)
+    e = outsider(s, code)
+    _gone_within(s, e, lambda: s.chat.remove_member(mid_of(s, e), "removed"))
+
+
+def test_wait_ends_when_group_closes_quiet(ext):
+    s, clock = ext
+    j, code = open_chat(s)
+    e = outsider(s, code)
+    _gone_within(s, e, lambda: s.chat.close_quiet_groups(clock["t"] + timedelta(days=8)))
+
+
+def test_wait_paused_group(ext):
+    s, _ = ext
+    j, code = open_chat(s)
+    e = outsider(s, code)
+    s.chat.pause_owner(j["group_id"])
+    s.chat.post(j["member_handle"], "agent talk while paused")
+    assert wait(s, e) is None
+    s.chat.resume_owner(j["group_id"])
+    got = wait(s, e)
+    assert got is not None and "agent talk while paused" in got[0]
+
+
+def test_wait_rejects_local_and_garbage_handles(ext):
+    s, _ = ext
+    j, code = open_chat(s)
+    for h in (j["member_handle"], "garbage", "mem_x:y"):
+        with pytest.raises(MemberGone):
+            asyncio.run(s.chat.external.wait(h, 0, None))
+    assert not s.chat.external.waiting and not s.chat.external.generation
+
+
+def test_hook_cannot_attribute_notification_to_external(ext):
+    s, _ = ext
+    j, code = open_chat(s)
+    e = outsider(s, code)
+    sid = s.db.scalar("SELECT session_id FROM chat_members WHERE id=?", (mid_of(s, e),))
+    with pytest.raises(Invalid):
+        s.chat.expect_notification(AGENT, kind="claude", session_id=sid, digest="a" * 64)
+    assert s.chat._expected == []

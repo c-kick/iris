@@ -604,8 +604,10 @@ class Chat:
             raise Invalid("kind and session_id are required")
         if not isinstance(digest, str) or not DIGEST_RE.match(digest):
             raise Invalid("digest must be a sha256 hex value")
+        if session_id.startswith("ext-"):  # an outside member's synthetic id: no hook can speak for it
+            raise Invalid("session_id may not start with 'ext-'")
         m = self.db.one("SELECT m.id FROM chat_members m JOIN chat_groups g ON g.id=m.group_id WHERE g.host=?"
-                        " AND g.state='open' AND m.kind=? AND m.session_id=? AND m.left_at IS NULL",
+                        " AND g.state='open' AND m.kind=? AND m.session_id=? AND m.left_at IS NULL AND m.external=0",
                         (host, kind, session_id))
         if m is None:
             raise NotFound("no member for this session")
@@ -2736,8 +2738,11 @@ class Chat:
                                    f" AND host IN ({','.join('?' * len(hosts))})", (stale_before, *hosts)):
                 self.remove_presence(r["id"])
         with self.db.tx() as c:
+            # an outside member's claims are redelivered by its own next wait, never returned here: an agent that
+            # works longer than the timeout would get them twice, or its ack would miss them
             c.execute("UPDATE chat_wakes SET state='pending', waiter_id=NULL, claimed_at=NULL"
-                      " WHERE state='claimed' AND claimed_at < ?", (claim_before,))
+                      " WHERE state='claimed' AND claimed_at < ? AND (waiter_id IS NULL OR waiter_id NOT LIKE 'ext:%')",
+                      (claim_before,))
             c.execute("UPDATE chat_invites SET state='pending', waiter_id=NULL, claimed_at=NULL"
                       " WHERE state='claimed' AND claimed_at < ?", (claim_before,))
             c.execute("UPDATE chat_invites SET state='skipped', finished_at=? WHERE state IN ('pending', 'claimed')"

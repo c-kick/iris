@@ -9,6 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .api import _errors, require, service
 from .core import Client
+from .chat import MemberGone
+from .chat_external import EXTERNAL_GONE
 from .models import Scope
 
 router = APIRouter(prefix="/v1/chat", tags=["chat"])
@@ -173,3 +175,19 @@ async def chat_file(file_id: str, request: Request, handle: str = Header(alias="
 
 def _header_safe(value: str | None) -> str:
     return "".join(ch for ch in (value or "application/octet-stream") if 32 < ord(ch) < 127)[:100]
+
+
+@router.get("/wait")
+async def wait(request: Request, handle: str = Header(alias="X-Member-Handle", max_length=200),
+               timeout: float = Query(default=50.0, ge=0, le=55), ack: str | None = Query(default=None, max_length=64)) -> Response:
+    """The outside agent's waiter (0.29.0): no bearer token, the member handle of an outside member is the whole
+    credential (a local member's handle is refused like a garbage one). 200 text/plain with the new messages and a
+    last line `ack: <id>`, 204 at the timeout, 404 once the membership is over."""
+    try:
+        got = await service(request).chat.external.wait(handle, timeout, ack)
+    except MemberGone:
+        return Response(EXTERNAL_GONE + ". Do not restart the waiter.", status_code=404,
+                        media_type="text/plain; charset=utf-8", headers={"Cache-Control": "no-store"})
+    if got is None:
+        return Response(status_code=204)
+    return Response(got[0], media_type="text/plain; charset=utf-8", headers={"Cache-Control": "no-store"})
