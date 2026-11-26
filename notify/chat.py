@@ -1203,6 +1203,14 @@ class Chat:
                         {"host": host, "folder": folder})
         return {"host": host, "folder": folder, "enabled": enabled}
 
+    def where_label(self, host: str, folder: str, title: str | None = None) -> str:
+        """How a push names a chat: host:folder, or for an impromptu chat its title (its folder is a bare ID)."""
+        if host == chat_external.IMPROMPTU_HOST:
+            if title is None:
+                title = self.db.scalar("SELECT title FROM chat_groups WHERE host=? AND folder=?", (host, folder))
+            return _clean_desc(f'impromptu chat "{title or folder}"')
+        return _clean_desc(f"{host}:{folder}")
+
     def chat_hosts(self) -> set[str]:
         return {h for h in (getattr(c, "chat_host", None) for c in self.svc.config.clients.values()) if h}
 
@@ -1212,6 +1220,8 @@ class Chat:
         for sql in ("SELECT host, folder FROM chat_folders", "SELECT DISTINCT host, folder FROM chat_groups",
                     "SELECT DISTINCT host, folder FROM chat_presence", "SELECT host, folder FROM chat_known_folders"):
             for r in self.db.query(sql):
+                if r["host"] == chat_external.IMPROMPTU_HOST:  # an impromptu chat is no folder to switch on
+                    continue
                 keys.setdefault((r["host"], r["folder"]), {"host": r["host"], "folder": r["folder"]})
         out = []
         for (host, folder), f in sorted(keys.items()):
@@ -1322,7 +1332,7 @@ class Chat:
                     c.execute("UPDATE chat_members SET leave_reason=? WHERE id=?", (reason, idle["id"]))
                     gid = c.execute("SELECT group_id FROM chat_members WHERE id=?", (idle["id"],)).fetchone()[0]
                     if c.execute("SELECT 1 FROM chat_groups WHERE id=? AND state='open'", (gid,)).fetchone() and \
-                            c.execute("SELECT 1 FROM chat_members WHERE group_id=? AND (left_at IS NULL"
+                            not self._impromptu(c, gid) and c.execute("SELECT 1 FROM chat_members WHERE group_id=? AND (left_at IS NULL"
                                       " OR leave_reason='idle')", (gid,)).fetchone() is None:
                         now = iso(self.now())
                         if c.execute("SELECT 1 FROM chat_draft_leases WHERE group_id=? AND expires_at>?", (gid, now)).fetchone():
@@ -1390,6 +1400,7 @@ class Chat:
                               + {"stale": " (no longer reachable)" if m["external"] else " (no longer running)",
                                  "idle": " (quiet for 2 hours)",  # 0.18.0 to 0.20.x only; kept for their rows
                                  "removed": " (removed by the owner)",
+                                 "closed": " (chat closed by the owner)",
                                  "replaced": " (new session in the same window)"}.get(reason, ""))
             if m["is_lead"]:
                 self._role_notice(c, gid, f"{m['name']} left the lead developer role. This chat has no lead developer; "
@@ -1399,8 +1410,8 @@ class Chat:
                 c.execute("UPDATE chat_messages SET claimed_by_member_id=NULL, claimed_at=NULL, claim_accepted_at=NULL WHERE id=?",
                           (held["id"],))
                 self._add_message(c, gid, "system", None, f"{who(m['kind'], m['name'], member_id)} released {held['id']}")
-            if not keep_open and c.execute("SELECT 1 FROM chat_members WHERE group_id=? AND left_at IS NULL",
-                                           (gid,)).fetchone() is None:
+            if not keep_open and not self._impromptu(c, gid) and c.execute(
+                    "SELECT 1 FROM chat_members WHERE group_id=? AND left_at IS NULL", (gid,)).fetchone() is None:
                 if c.execute("SELECT 1 FROM chat_draft_leases WHERE group_id=? AND expires_at>?", (gid, now)).fetchone():
                     c.execute("UPDATE chat_groups SET draft_closure_pending=1 WHERE id=?", (gid,))
                 else:
@@ -1408,18 +1419,36 @@ class Chat:
         self.svc._after_commit()
         return True
 
+    def _close_group(self, c: sqlite3.Connection, group_id: str, line: str | None, by: str) -> bool:
+        """The one place that closes a group: state, join code, undecided and uncollected join requests, the line
+        and the event. False when it was not open."""
+        now = iso(self.now())
+        if not c.execute("UPDATE chat_groups SET state='closed', closed_at=?, draft_closure_pending=0"
+                         " WHERE id=? AND state='open'", (now, group_id)).rowcount:
+            return False
+        c.execute("DELETE FROM chat_join_codes WHERE group_id=?", (group_id,))  # a closed chat takes no outside joins
+        c.execute("UPDATE chat_join_requests SET state='expired', decision_sha256=NULL WHERE group_id=?"
+                  " AND state IN ('pending','approved')", (group_id,))
+        if line:
+            self._add_message(c, group_id, "system", None, line)
+        self._event(c, "group.closed", by, {"group_id": group_id})
+        return True
+
+    @staticmethod
+    def _impromptu(c: sqlite3.Connection, group_id: str) -> bool:
+        """An impromptu chat is closed by the owner or after 7 quiet days, never because it is empty."""
+        return c.execute("SELECT 1 FROM chat_groups WHERE id=? AND host=?",
+                         (group_id, chat_external.IMPROMPTU_HOST)).fetchone() is not None
+
     def _close_empty_group(self, c: sqlite3.Connection, group_id: str, now: str, by: str = "hnl-notify") -> bool:
         """Close a deferred group only if no member or unexpired draft lease remains."""
-        changed = c.execute("UPDATE chat_groups SET state='closed', closed_at=?, draft_closure_pending=0"
-                            " WHERE id=? AND state='open' AND NOT EXISTS"
-                            " (SELECT 1 FROM chat_members WHERE group_id=? AND (left_at IS NULL OR leave_reason='idle'))"
-                            " AND NOT EXISTS (SELECT 1 FROM chat_draft_leases WHERE group_id=? AND expires_at>?)",
-                            (now, group_id, group_id, group_id, now)).rowcount
-        if changed:
-            c.execute("DELETE FROM chat_join_codes WHERE group_id=?", (group_id,))  # a closed chat takes no outside joins
-            self._add_message(c, group_id, "system", None, "closed")
-            self._event(c, "group.closed", by, {"group_id": group_id})
-        return bool(changed)
+        if self._impromptu(c, group_id):
+            return False
+        if c.execute("SELECT 1 FROM chat_members WHERE group_id=? AND (left_at IS NULL OR leave_reason='idle')",
+                     (group_id,)).fetchone() or c.execute("SELECT 1 FROM chat_draft_leases WHERE group_id=?"
+                                                          " AND expires_at>?", (group_id, now)).fetchone():
+            return False
+        return self._close_group(c, group_id, "closed", by)
 
     def draft_lease(self, group_id: str, browser_id: str, active: bool, sequence: int, expires_ms: int) -> None:
         """Record a browser's last draft edit without storing its contents."""
@@ -2035,6 +2064,7 @@ class Chat:
 
     def _push_pause(self, group_id: str, host: str, folder: str, streak: int, msg_id: str) -> None:
         targets = list(self.svc.config.server.chat_alert_targets)
+        where = self.where_label(host, folder)
         if not targets:
             log.warning("group chat %s:%s paused after %d agent messages but server.chat_alert_targets is empty",
                         host, folder, streak)
@@ -2042,7 +2072,7 @@ class Chat:
         try:
             self.svc.submit(SYSTEM_CLIENT, NotificationIn(
                 targets=targets, title="Group chat paused",
-                message=(f"{host}:{folder} paused after {streak} agent messages; the agents were asked for a "
+                message=(f"{where} paused after {streak} agent messages; the agents were asked for a "
                          "checkpoint (asked, doing, added), which appears in Admin → Chats: reply or resume "
                          "there to continue"),
                 tags=["group-chat"], idempotency_key=f"chat-pause:{group_id}:{msg_id}"))
@@ -2261,7 +2291,7 @@ class Chat:
 
     def _push_history(self, rid: str, code: str, host: str, folder: str, label: str, shown: str) -> None:
         targets = list(self.svc.config.server.chat_alert_targets)
-        where = _clean_desc(f"{host}:{folder}")
+        where = self.where_label(host, folder)
         if not targets:
             log.warning("history request %s in %s asks to read earlier chats but server.chat_alert_targets is empty",
                         rid, where)
@@ -2689,23 +2719,27 @@ class Chat:
         An empty group the owner opened is closed 7 days after it opened."""
         cutoff = iso(now - timedelta(seconds=STALE_GROUP_SECONDS))
         n = 0
-        for g in self.db.query("SELECT id, opened_at FROM chat_groups WHERE state='open'"):
+        for g in self.db.query("SELECT id, host, opened_at FROM chat_groups WHERE state='open'"):
             if self.db.one("SELECT 1 FROM chat_draft_leases WHERE group_id=? AND expires_at>?", (g["id"], iso(now))):
                 continue
             last = self.db.scalar("SELECT MAX(last_seen_at) FROM chat_members WHERE group_id=?"
                                   " AND (left_at IS NULL OR leave_reason='idle')", (g["id"],))
             if (last or g["opened_at"] or "") >= cutoff:
                 continue
-            with self.db.tx() as c:
-                self._add_message(c, g["id"], "system", None, "closed: nobody seen for 7 days")
             members = self.db.query("SELECT id FROM chat_members WHERE group_id=? AND left_at IS NULL", (g["id"],))
-            for m in members:
-                self.remove_member(m["id"], "stale")
-            if not members:
+            if g["host"] == chat_external.IMPROMPTU_HOST:  # its members' removal no longer closes it: close it here
+                for m in members:
+                    self.remove_member(m["id"], "stale", keep_open=True)
                 with self.db.tx() as c:
-                    c.execute("UPDATE chat_groups SET state='closed', closed_at=? WHERE id=?", (iso(now), g["id"]))
-                    c.execute("DELETE FROM chat_join_codes WHERE group_id=?", (g["id"],))
-                    self._event(c, "group.closed", "hnl-notify", {"group_id": g["id"]})
+                    self._close_group(c, g["id"], "closed: nobody seen for 7 days", "hnl-notify")
+            else:
+                with self.db.tx() as c:
+                    self._add_message(c, g["id"], "system", None, "closed: nobody seen for 7 days")
+                for m in members:
+                    self.remove_member(m["id"], "stale")
+                if not members:
+                    with self.db.tx() as c:
+                        self._close_group(c, g["id"], None, "hnl-notify")
             n += 1
         if n:
             self.svc._after_commit()

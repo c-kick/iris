@@ -28,6 +28,8 @@ if TYPE_CHECKING:
     from .chat import Chat
     from .store import MasterKey
 
+IMPROMPTU_HOST = "impromptu"  # reserved chat host: an impromptu chat is a group of this host, folder = its public ID
+TITLE_MAX = 60
 SECRET_BYTES = 16  # 128 bits
 ID_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"  # base32
 JOIN_REFUSED = "unknown chat or wrong secret"  # one text for a bad ID and a bad secret: the ID cannot be probed
@@ -47,6 +49,10 @@ def _new_secret() -> str:
     """26 base32 characters (128 bits), dashes every 4 for reading aloud and typing."""
     raw = base64.b32encode(secrets.token_bytes(SECRET_BYTES)).decode().rstrip("=")
     return "-".join(raw[i:i + 4] for i in range(0, len(raw), 4))
+
+
+def _draw_chat_id() -> str:
+    return "ch_" + "".join(secrets.choice(ID_ALPHABET) for _ in range(6))
 
 
 class ExternalChat:
@@ -84,35 +90,83 @@ class ExternalChat:
         paste, setup = self.paste_block(chat_id, secret)
         return {"chat_id": chat_id, "secret": secret, "paste": paste, "setup": setup}
 
+    def _insert_code(self, c: Any, group_id: str, chat_id: str | None = None) -> tuple[str, str]:
+        """The group's join code inside the caller's transaction: a new row (public ID drawn, or the given one), or on
+        an existing row the same public ID with a new secret. Returns (chat_id, secret)."""
+        secret = _new_secret()
+        enc, sha = self.master_key.encrypt(secret), hash_token(secret)  # type: ignore[union-attr]
+        have = c.execute("SELECT public_id FROM chat_join_codes WHERE group_id=?", (group_id,)).fetchone()
+        if have is not None:
+            chat_id = have["public_id"]
+            c.execute("UPDATE chat_join_codes SET secret_enc=?, secret_sha256=?, created_at=? WHERE group_id=?",
+                      (enc, sha, now_iso(), group_id))
+        else:
+            while chat_id is None:  # a public ID taken by another group (or by a closed impromptu chat): draw again
+                cand = _draw_chat_id()
+                if (c.execute("SELECT 1 FROM chat_join_codes WHERE public_id=?", (cand,)).fetchone() is None
+                        and c.execute("SELECT 1 FROM chat_groups WHERE host=? AND folder=?",
+                                      (IMPROMPTU_HOST, cand)).fetchone() is None):
+                    chat_id = cand
+            c.execute("INSERT INTO chat_join_codes(group_id, public_id, secret_enc, secret_sha256, created_at)"
+                      " VALUES (?, ?, ?, ?, ?)", (group_id, chat_id, enc, sha, now_iso()))
+        # the event names the group only: the secret never leaves the response to the signed-in page
+        self.chat._event(c, "group.join_code_set", "admin-ui", {"group_id": group_id})
+        return chat_id, secret
+
     def create_code(self, group_id: str) -> dict[str, Any]:
         """The group's join code: new, or (on an existing one) the same public ID with a new secret."""
         if self.master_key is None:
             raise Invalid("no master key")
         if not external_base(self.chat.svc.config):
             raise Invalid("server.external_url is not set")
-        secret = _new_secret()
-        enc, sha = self.master_key.encrypt(secret), hash_token(secret)
         with self.db.tx() as c:
             g = c.execute("SELECT state FROM chat_groups WHERE id=?", (group_id,)).fetchone()
             if g is None:
                 raise NotFound("group not found")
             if g["state"] != "open":
                 raise Invalid("group is closed")
-            have = c.execute("SELECT public_id FROM chat_join_codes WHERE group_id=?", (group_id,)).fetchone()
-            if have is not None:
-                chat_id = have["public_id"]
-                c.execute("UPDATE chat_join_codes SET secret_enc=?, secret_sha256=?, created_at=? WHERE group_id=?",
-                          (enc, sha, now_iso(), group_id))
-            else:
-                while True:  # a public ID taken by another group: draw again
-                    chat_id = "ch_" + "".join(secrets.choice(ID_ALPHABET) for _ in range(6))
-                    if c.execute("SELECT 1 FROM chat_join_codes WHERE public_id=?", (chat_id,)).fetchone() is None:
-                        break
-                c.execute("INSERT INTO chat_join_codes(group_id, public_id, secret_enc, secret_sha256, created_at)"
-                          " VALUES (?, ?, ?, ?, ?)", (group_id, chat_id, enc, sha, now_iso()))
-            # the event names the group only: the secret never leaves the response to the signed-in page
-            self.chat._event(c, "group.join_code_set", "admin-ui", {"group_id": group_id})
+            chat_id, secret = self._insert_code(c, group_id)
         return self._code_out(chat_id, secret)
+
+    # ------------------------------------------------------------------ impromptu chats
+    def create_impromptu(self, title: str) -> dict[str, Any]:
+        """A chat that belongs to no folder: a group on the reserved host, its public chat ID as the folder, and its
+        join code, all in one transaction (nothing is written when the title or the setup is wrong)."""
+        from .chat import _clean_desc
+        if self.master_key is None:
+            raise Invalid("no master key")
+        if not external_base(self.chat.svc.config):
+            raise Invalid("server.external_url is not set")
+        shown = _clean_desc(" ".join(title.split())) if isinstance(title, str) and len(title) <= 1000 else ""
+        if not shown.strip() or len(shown) > TITLE_MAX:
+            raise Invalid(f"title must be 1 to {TITLE_MAX} characters")
+        with self.db.tx() as c:
+            while True:  # the ID is the folder: the group needs it first, the code row then takes the same one
+                chat_id = _draw_chat_id()
+                if (c.execute("SELECT 1 FROM chat_join_codes WHERE public_id=?", (chat_id,)).fetchone() is None
+                        and c.execute("SELECT 1 FROM chat_groups WHERE host=? AND folder=?",
+                                      (IMPROMPTU_HOST, chat_id)).fetchone() is None):
+                    break
+            group_id = self.chat._open_or_get(c, IMPROMPTU_HOST, chat_id, "admin-ui", adhoc=False)
+            c.execute("UPDATE chat_groups SET title=? WHERE id=?", (shown, group_id))
+            self.chat._add_message(c, group_id, "system", None, "impromptu chat opened by the owner")
+            _, secret = self._insert_code(c, group_id, chat_id)
+        return {"group_id": group_id, **self._code_out(chat_id, secret)}
+
+    def close_impromptu(self, group_id: str) -> None:
+        """The owner closes an impromptu chat. Closed first, so no approved request can be collected meanwhile;
+        then its members are removed (the group stays closed: keep_open)."""
+        with self.db.tx() as c:
+            g = c.execute("SELECT host, state FROM chat_groups WHERE id=?", (group_id,)).fetchone()
+            if g is None:
+                raise NotFound("group not found")
+            if g["host"] != IMPROMPTU_HOST:
+                raise Invalid("only an impromptu chat can be closed this way")
+            if g["state"] != "open":
+                raise Invalid("group is closed")
+            self.chat._close_group(c, group_id, "closed by the owner", "admin-ui")
+        for m in self.db.query("SELECT id FROM chat_members WHERE group_id=? AND left_at IS NULL", (group_id,)):
+            self.chat.remove_member(m["id"], "closed", by="admin-ui", keep_open=True)
 
     def show_code(self, group_id: str) -> dict[str, Any] | None:
         row = self.db.one("SELECT public_id, secret_enc FROM chat_join_codes WHERE group_id=?", (group_id,))
@@ -174,7 +228,7 @@ class ExternalChat:
                       " decision_sha256, message_id, created_at) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)",
                       (rid, g["id"], shown, model, source_ip, token_sha, hash_token(code), mid, now))
             self.chat._event(c, "group.join_requested", "external", {"group_id": g["id"], "request_id": rid})
-            where = _clean_desc(f"{g['host']}:{g['folder']}")
+            where = self.chat.where_label(g['host'], g['folder'], g['title'])
         self.chat.svc._after_commit()
         self._push_join(rid, code, where, shown, model, source_ip)
         return {"state": "pending", "request": token,

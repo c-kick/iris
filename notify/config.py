@@ -187,6 +187,13 @@ class ClientConfig(_Strict):
     description: str | None = None
     chat_host: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9-]{0,39}$")
 
+    @field_validator("chat_host")
+    @classmethod
+    def _not_reserved(cls, v: str | None) -> str | None:
+        if v == "impromptu":  # the chat host of impromptu chats (0.30.0): a client's host may not collide with it
+            raise ValueError("chat_host 'impromptu' is reserved for impromptu chats; rename the host")
+        return v
+
     @field_validator("token_sha256", mode="before")
     @classmethod
     def _quoted(cls, v: Any) -> Any:

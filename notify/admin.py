@@ -36,6 +36,7 @@ from .device_check import clear_flag
 from .providers.email_inbound import run_locked
 from .schedule import local_zone
 from .chat import SERVES_EXCERPT_MAX, SERVES_OUTSIDE, _clean_desc, model_label, reply_excerpt, status_view, text_or_files, who
+from .chat_external import IMPROMPTU_HOST
 from .registrations import announce_targets, approve, deny, list_registrations
 from .store import ConfigStore
 
@@ -898,7 +899,8 @@ def _group_out(svc: NotifyService, g: Any, show_text: bool) -> dict[str, Any]:
                            " AND (? IS NULL OR created_at > ?)", (gid, g["owner_seen_at"], g["owner_seen_at"])) or 0
     return {"id": gid, "host": g["host"], "folder": g["folder"], "state": g["state"], "opened_at": g["opened_at"],
             "closed_at": g["closed_at"], "paused": bool(g["paused"]), "members": members, "presences": presences,
-            "adhoc": bool(g["adhoc"]), "enabled": svc.chat.folder_enabled(g["host"], g["folder"]),
+            "adhoc": bool(g["adhoc"]), "title": g["title"], "impromptu": g["host"] == IMPROMPTU_HOST,
+            "enabled": svc.chat.folder_enabled(g["host"], g["folder"]),
             "paused_posts": g["paused_posts"], "paused_posts_effective": svc.chat.paused_limit(g),
             # 0.26.0: what the agents wrote for the owner at this pause (their words: for the signed-in owner only)
             "checkpoints": [{"id": c["id"], "name": c["name"], "created_at": c["created_at"],
@@ -1300,6 +1302,39 @@ async def chat_join_code_delete(gid: str, request: Request, client: Client = Dep
     svc = _svc(request)
     _chat_group(svc, gid)
     svc.chat.external.delete_code(gid)
+    return Response(status_code=204)
+
+
+class ImpromptuIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    title: str = Field(max_length=200)
+
+
+@router.post("/api/chats/impromptu", status_code=201)
+async def chat_impromptu_make(body: ImpromptuIn, request: Request, client: Client = Depends(admin)) -> Response:
+    """A new impromptu chat (belongs to no folder) with its join code. The secret is for the signed-in page only."""
+    require_session(client)
+    _check_browser_mutation(request)
+    svc = _svc(request)
+    try:
+        out = svc.chat.external.create_impromptu(body.title)
+    except Invalid as e:
+        # a bad title is the owner's input (422); a missing external_url or key is the server's setup (409)
+        raise HTTPException(409 if "title" not in str(e) else 422, str(e)) from e
+    return JSONResponse(out, status_code=201, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/api/chats/{group_id}/close", status_code=204)
+async def chat_impromptu_close(group_id: str, request: Request, client: Client = Depends(admin)) -> Response:
+    """Close an impromptu chat (its members are removed). Folder chats close when their sessions end."""
+    require_session(client)
+    _check_browser_mutation(request)
+    svc = _svc(request)
+    _chat_group(svc, group_id)
+    try:
+        svc.chat.external.close_impromptu(group_id)
+    except Invalid as e:
+        raise HTTPException(409, str(e)) from e
     return Response(status_code=204)
 
 

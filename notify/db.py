@@ -331,7 +331,9 @@ class Database:
                                                   # 0.21.0: email, push or both (the page shows an envelope for email)
                                                   "alert_kind": "TEXT",
                                                   # 0.23.0: an agent @mentioned the owner and they have not looked yet
-                                                  "owner_mention_at": "TEXT"},
+                                                  "owner_mention_at": "TEXT",
+                                                  # 0.30.0: the title of an impromptu chat
+                                                  "title": "TEXT"},
                                   "chat_messages": {"in_reply_to": "TEXT", "claimed_by_member_id": "TEXT", "claimed_at": "TEXT",
                                                     "claim_accepted_at": "TEXT",
                                                     "kind": "TEXT NOT NULL DEFAULT 'request'",
