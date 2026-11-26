@@ -51,7 +51,7 @@ def test_code_create_show_rotate_delete(ext):
     assert re.fullmatch(r"([A-Z2-7]{4}-){6}[A-Z2-7]{2}", code["secret"])
     assert s.chat.external.show_code(j["group_id"]) == code
     assert code["chat_id"] in code["paste"] and code["secret"] in code["paste"]
-    assert code["setup"] == f"claude mcp add --transport http iris-join {BASE}/mcp/join"
+    assert code["setup"] == f"claude mcp add --scope user --transport http iris-join {BASE}/mcp/join"
     again = s.chat.external.create_code(j["group_id"])
     assert again["secret"] != code["secret"]
     s.chat.external.delete_code(j["group_id"])

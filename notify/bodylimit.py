@@ -7,7 +7,7 @@ import re
 import time
 from typing import Any, Callable
 
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 # /mcp: a group_post may carry 5 MiB of files as base64 (~6.7 MB) plus its envelope; each tool still enforces its own
@@ -21,6 +21,9 @@ DEFAULT_LARGE_SCOPES: dict[tuple[str, str], frozenset[str]] = {
 # dependency runs (~25x memory), and nothing public (registration, login, callbacks, decide pages, browser
 # push, admin session forms) needs more
 UNAUTHENTICATED_MAX = 64 << 10
+# the token-free routes of outside chat members (0.30.0): their handle is the credential, so an oversized body
+# there is a post that is too big, not a missing token
+TOKEN_FREE_CHAT = "/v1/chat/member/"
 # routes the signed-in admin page sends large bodies to (method, full path pattern, cap): there a valid admin session
 # cookie counts as a credential. Only the owner's chat file upload, a raw body that is never parsed as JSON.
 SESSION_COOKIE = "notify_admin"
@@ -182,6 +185,13 @@ class BodyLimit:
 
     @staticmethod
     async def _unauthenticated(scope: Scope, receive: Receive, send: Send) -> None:
+        path = scope.get("path", "")
+        if path.startswith(TOKEN_FREE_CHAT) or path == "/v1/chat/join-requests":
+            # an outside agent has no token to ask for: a 401 would send it looking for one. It sent too much.
+            resp = PlainTextResponse("post at most about 48 KiB of files per message", status_code=413,
+                                     headers={"Connection": "close", "Cache-Control": "no-store"})
+            await resp(scope, receive, send)
+            return
         resp = JSONResponse({"detail": "authentication required"}, status_code=401,
                             headers={"WWW-Authenticate": "Bearer", "Connection": "close"})
         await resp(scope, receive, send)

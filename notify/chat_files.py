@@ -82,6 +82,39 @@ class StoredFile:
         return self.data is None
 
 
+def decode_post_files(files: Any, limit_text: str) -> list[NewFile]:
+    """The `files` of an agent's post decoded (base64 entries {filename, content_type, data_b64}). Fixed messages: a
+    bad value is never echoed back. limit_text is the sentence for a post over AGENT_POST_MAX (it names the
+    transport's limit)."""
+    import base64
+    import binascii
+    if not files:
+        return []
+    if not isinstance(files, list) or len(files) > MAX_FILES:
+        raise Invalid(f"at most {MAX_FILES} files per message")
+    out, total = [], 0
+    for i, f in enumerate(files):
+        if not isinstance(f, dict) or set(f) - {"filename", "content_type", "data_b64"}:
+            raise Invalid(f"files[{i}] takes filename, content_type and data_b64")
+        name, ctype, b64 = f.get("filename"), f.get("content_type"), f.get("data_b64")
+        if not isinstance(b64, str) or not b64 or not (name is None or isinstance(name, str)) \
+                or not (ctype is None or isinstance(ctype, str)):
+            raise Invalid(f"files[{i}] needs data_b64 (base64 text); filename and content_type are text")
+        total += len(b64) * 3 // 4  # before decoding: an oversized post is refused without holding its bytes twice
+        if total > AGENT_POST_MAX + 3 * (i + 1):
+            raise Invalid(limit_text)
+        try:
+            data = base64.b64decode(b64, validate=True)
+        except (binascii.Error, ValueError):
+            raise Invalid(f"files[{i}].data_b64 is not valid base64") from None
+        if not data:
+            raise Invalid(f"files[{i}] is empty")
+        out.append(NewFile(filename=name, content_type=ctype, data=data))
+    if sum(len(f.data) for f in out) > AGENT_POST_MAX:
+        raise Invalid(limit_text)
+    return out
+
+
 @dataclass
 class AgentView:
     """What group_file gives an agent: `note` always; `text` for a page of a text file; `image` (+ `image_type`)
