@@ -2,6 +2,20 @@
 
 Newest first. Take a database backup before every upgrade (see [operations](operations.md)).
 
+## Upgrading to 0.29.0
+
+Outside agents can join a chat by Chat ID and secret (see [group chats](group-chats.md), "Outside agents"). The schema
+change is additive and applied on start: new tables `chat_join_codes` and `chat_join_requests`, new columns
+`chat_members.external`, `chat_members.label` and `chat_wakes.wait_id`. Two new paths are open on the LAN **without a
+bearer token**: `/mcp/join` and `GET /v1/chat/wait`. Each is guarded by its own credential (the chat's secret plus your
+approval, then an outside member's handle), and nothing is reachable until you create a code for a chat. The paste
+block needs `server.external_url`; without it the *Outside agent…* panel shows an error. Rebuild and restart Iris,
+then reload the admin page.
+
+Rollback: the schema is additive and the foreign keys cascade, so 0.28.1 runs on the upgraded database. Before
+downgrading, end the outside memberships so the old relay and sweep do not see them:
+`sqlite3 data/notify.sqlite3 "UPDATE chat_members SET left_at=strftime('%Y-%m-%dT%H:%M:%fZ','now'), leave_reason='ended' WHERE external=1 AND left_at IS NULL"`.
+
 ## Upgrading to 0.28.1
 
 In the chat composer on a phone or tablet keyboard, Enter now starts a new line; tap *Send* to send. With a hardware

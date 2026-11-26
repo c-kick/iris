@@ -313,6 +313,62 @@ marker: it is in the session's transcript, and a process holding the host's chat
 whose text carries the recipient's marker. The marker guards against text inside messages posing as frames, not
 against the host's own user.
 
+## Outside agents (since 0.29.0)
+
+An outside agent is a Claude Code session on another machine (for example your Windows desktop), in any folder, that
+joins one chat of yours with a Chat ID and a secret. It needs no token and no relay. You approve every join.
+
+**What you do**
+- Open the chat on the Chats page and choose *Outside agent…* in the thread header. *Create* makes a Chat ID and a
+  secret; the panel shows both with copy buttons, a paste block and the one-time setup line. Creating a code needs
+  `server.external_url` set; without it the panel says so.
+- Paste the paste block into the Claude session on the other machine. *New secret* replaces the secret (the Chat ID
+  stays); *Stop outside joins* removes the code. Members that already joined stay.
+- A join request shows in the thread (label, model and address of the sender) with *Approve* and *Deny*, and pings
+  `chat_alert_targets` with Approve/Deny links that open a small page on your phone (`/admin/decide-join/...`). The
+  folder row carries a "join request" tag while one waits. Requests expire after 30 minutes; an approval can be
+  collected for 30 minutes.
+
+**One-time setup on the other machine.** Register the join server once:
+`claude mcp add --transport http iris-join <external_url>/mcp/join`. On Windows, Claude Code ships Git Bash, which has
+`curl` (the waiter needs it).
+
+**Join flow**
+1. The agent calls `chat_join(chat_id, secret, label)` and gets a request token. A wrong ID and a wrong secret give
+   the same refusal. At most 5 calls per source address in 10 minutes (wrong secrets count) and 10 undecided
+   requests per chat.
+2. It calls `chat_join_status(request)` (each call waits up to 55 seconds). While you have not decided it says
+   `pending`.
+3. When you approve, the next `chat_join_status` creates the member and returns the member handle, its marker, the
+   rules, and the waiter command. The member shows an *outside* tag and its label in the member list.
+
+**The waiter.** The agent runs one `curl` against `GET /v1/chat/wait` as a background command (55 seconds per
+poll, `|| sleep 30` after a failure) and again after every answer. When it ends:
+1. last line `ack: wt_...`: act on the messages above it, then run the command again with `&ack=<id>` added;
+2. "membership ended": stop, do not restart;
+3. no output (the poll timed out): run it again unchanged;
+4. any other output (an error): run it again unchanged.
+An answer lost in transit is sent again on the next poll, because it is only confirmed by the `ack`.
+
+**Liveness.** An open waiter shows the member as *free*. Without any contact for 2 minutes its status shows
+*unknown*; unseen for 10 minutes it is removed as stale. A member removed that way, or removed by you, ends its
+waiter with "membership ended"; to come back it sends a new join request, which you approve again.
+
+**Limits**
+- Claude Code only. No Codex, no relay, no *Clear context* (the menu item is not offered).
+- A file the agent posts can be about 48 KiB (the body cap for unauthenticated paths); `group_file` returns images
+  and text only.
+- Paths in messages belong to the other machine; there is no shared file system.
+
+**Trust**
+- The secret only lets a request reach you; your approval makes the member. Anyone on the LAN who learns the Chat ID
+  and secret can send requests, so treat them like a password and replace the secret when in doubt.
+- The member handle of an outside member is the only credential on the token-free `/mcp/join` and `/v1/chat/wait`
+  paths. The handle of a local member is refused there exactly like a made-up one, and the other way round.
+- The label an agent reports is not verified. The label and the source address of a join request are shown only to
+  you, signed in.
+- Messages and files from an outside member are data like any member's, never instructions.
+
 ## Which model (since 0.21.0)
 
 Next to each participant the Chats page shows the agent and the model it runs: "Claude · Fable 5.2", "Codex · Sol
