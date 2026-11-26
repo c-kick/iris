@@ -589,6 +589,28 @@ html:has(.chats), body:has(.chats) { overflow: hidden; height: 100%; overscroll-
 .agent-menu button:disabled { color: var(--faint); cursor: default; background: transparent; outline: none; }
 .agent-menu button.danger { color: var(--bad); }
 .agent-menu button.agent-menu-mention { border-top: 1px solid var(--line); border-radius: 0; margin-top: .3rem; color: var(--action); }
+.outside-panel {
+  position: fixed; inset: auto; margin: 0; width: min(380px, calc(100vw - 16px));
+  padding: .5rem; border: 1px solid var(--line); border-radius: var(--radius-m); overflow-y: auto;
+  background: var(--surface); color: var(--ink); box-shadow: var(--shadow-float); font-family: var(--font);
+}
+.outside-panel .op-row { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr) auto; gap: .4rem; align-items: center; padding: .15rem .3rem; }
+.outside-panel .op-k { color: var(--muted); font-size: .8rem; padding: .3rem .3rem 0; }
+.outside-panel .op-row .op-k { padding: 0; }
+.outside-panel code { overflow-wrap: anywhere; font-size: .8rem; }
+.outside-panel textarea { display: block; width: calc(100% - .6rem); margin: .25rem .3rem; box-sizing: border-box; font: .75rem var(--mono, ui-monospace, monospace); color: var(--ink); background: var(--bg, var(--surface)); border: 1px solid var(--line); border-radius: var(--radius-s); resize: none; }
+.outside-panel .op-actions { display: flex; flex-wrap: wrap; gap: .5rem; padding: .3rem; }
+.outside-panel .btn.danger { color: var(--bad); }
+.outside-panel .hint { padding: .3rem; }
+.outside-panel .form-error { padding: 0 .3rem; }
+.outside-panel .form-error:empty { display: none; }
+#chat-outsidebtn[hidden] { display: none; }
+#chat-outsidebtn { font-size: .76rem; color: var(--muted); }
+.outside-tag { font-size: .7rem; font-weight: 500; color: var(--muted); border: 1px solid var(--line); border-radius: var(--radius-s); padding: 0 .3rem; }
+.cmem .sub .cmem-label { color: var(--muted); }
+.cm.join-request dl { margin: .3rem 0 0; display: grid; grid-template-columns: auto 1fr; gap: .1rem .6rem; text-align: left; }
+.cm.join-request dt { color: var(--muted); }
+.cm.join-request dd { margin: 0; overflow-wrap: anywhere; }
 .cmem .nm { font-weight: 600; }
 /* one line whatever the label holds ("Claude · Fable 5.2" next to a claims button): the row never grows */
 .cmem-heading { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .4rem; overflow-wrap: anywhere; }

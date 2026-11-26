@@ -455,6 +455,7 @@ function sunLine(lat, lon) {
 
 function render() {
   chats.agentMenu?.close();
+  chats.outsidePanel?.close();
   if (!VIEWS[section]) section = "overview";
   const badge = (k) => {
     const n = k === "requests" ? state.pending_registrations : k === "scheduled" ? state.scheduled_count : k === "chats" ? chatUnread() : 0;
@@ -2111,12 +2112,13 @@ function chatMembersHtml(g) {
     const status = m.status_since ? `${esc(st.text)} since ${esc(when(m.status_since))}` : esc(st.text);
     const sub = `<span class="cmem-status">${status}</span>`
       + `<span class="tmux" title="tmux session:window.pane">tmux ${m.tmux ? esc(m.tmux) : "not reported"}</span>`
+      + (m.external && m.label ? `<span class="cmem-label">Label: ${esc(m.label)}</span>` : "")
       + (m.is_lead ? '<span class="lead-tag">Lead developer</span>' : "")
       + (m.role ? `<span class="role-tag" title="${esc(CHAT_ROLE_BY[m.role_set_by] || "")}">Role: ${esc(m.role)}${m.role_set_by === "owner" ? '<svg class="role-lock" viewBox="0 0 16 16" role="img" aria-label="locked by you"><path d="M5 7V5a3 3 0 0 1 6 0v2" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="3" y="7" width="10" height="7" rx="1.5" fill="currentColor"/></svg>' : ""}</span>` : "")
       + (m.resettable === false ? `<span class="noreset">Context reset unavailable${m.reset_note ? `: ${esc(m.reset_note)}` : ""}</span>` : "");
     const claims = m.claims ? `<span class="cmem-break"></span><button type="button" class="cmem-claims" data-claim="${esc(m.oldest_claim)}" title="Show the oldest request it holds">holds ${m.claims} claim${m.claims === 1 ? "" : "s"} · show oldest</button>` : "";
     return `<li class="cmem"><button type="button" class="cmem-main" data-agent-menu="${esc(m.id)}" aria-haspopup="menu" aria-expanded="${chats.agentMenu?.id === m.id}" title="Actions for ${esc(name)}">
-      <span class="sdot ${esc(st.cls)}" role="img" aria-label="${esc(st.text)}"></span><span class="cmem-heading"><span class="nm"${chatNameStyle(m)}>${esc(name)}</span> <small>${esc(kind)}${m.model ? `<span class="km"${m.model_id ? ` title="${esc(m.model_id)}"` : ""}> \u00b7 ${esc(m.model)}</span>` : ""}</small></span>
+      <span class="sdot ${esc(st.cls)}" role="img" aria-label="${esc(st.text)}"></span><span class="cmem-heading"><span class="nm"${chatNameStyle(m)}>${esc(name)}</span>${m.external ? ' <span class="outside-tag" title="An agent from outside this server; you approved it">outside</span>' : ""} <small>${esc(kind)}${m.model ? `<span class="km"${m.model_id ? ` title="${esc(m.model_id)}"` : ""}> \u00b7 ${esc(m.model)}</span>` : ""}</small></span>
       <span class="sub">${sub}</span></button>${claims}</li>`;
   }).join("");
   const others = (g.presences || []).map((p) => `<li class="cmem away"><span class="sdot unknown" aria-hidden="true"></span><span class="nm">${esc(CHAT_WHO[p.kind] || p.kind)}</span> <small>not in the chat</small></li>`).join("");
@@ -2154,7 +2156,7 @@ function chatGroupRow(g) {
   return `<button type="button" class="chat-row${chatKey(g) === chats.selected ? " on" : ""}" data-key="${esc(chatKey(g))}">
     <span class="t"><span class="name"><span class="dot${chatPresent(g) ? "" : " off"}" aria-hidden="true"></span>${esc(g.folder)}</span>
       <span class="r">${atMark}${bell}${g.unread ? `<span class="badge" aria-label="${g.unread} unread">${g.unread}</span>` : `<small>${esc(lm ? when(lm.created_at) : "")}</small>`}</span></span>
-    <span class="p">${esc(g.host)} · ${g.state === "open" ? `${g.adhoc ? "open on demand" : "open"} · ${chatAgentCount(g)}` : "closed"}${g.paused ? ` · <span class="paused-tag">paused</span>` : ""}${g.pending_history_requests ? ` · <span class="paused-tag">history request</span>` : ""}${g.pending_confirm_requests ? ` · <span class="paused-tag">confirmation requested</span>` : ""}</span>
+    <span class="p">${esc(g.host)} · ${g.state === "open" ? `${g.adhoc ? "open on demand" : "open"} · ${chatAgentCount(g)}` : "closed"}${g.paused ? ` · <span class="paused-tag">paused</span>` : ""}${g.pending_history_requests ? ` · <span class="paused-tag">history request</span>` : ""}${g.pending_join_requests ? ` · <span class="paused-tag">join request</span>` : ""}${g.pending_confirm_requests ? ` · <span class="paused-tag">confirmation requested</span>` : ""}</span>
     <span class="p">${esc(preview)}</span></button>`;
 }
 
@@ -2226,10 +2228,22 @@ function chatFilesHtml(files) {
   }).join("")}</div>`;
 }
 
+// 0.29.0: an outside agent asks to join; the owner decides (same shape as the history request card)
+function chatJoinCardHtml(m) {
+  const jr = m.join_request;
+  const facts = [["Label", jr.label], ["Model", jr.model], ["Address", jr.source_ip]].filter(([, v]) => v)
+    .map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("");
+  const controls = jr.state === "pending"
+    ? `<span class="req-actions"><button type="button" class="btn primary" data-jreq="${esc(jr.id)}" data-act="approve">Approve</button> <button type="button" class="btn" data-jreq="${esc(jr.id)}" data-act="deny">Deny</button></span>`
+    : `<span>Status: ${esc(jr.state)}</span>`;
+  return `<div class="cm sys${jr.state === "pending" ? " ask" : ""} join-request" data-id="${esc(m.id)}"${jr.state === "pending" ? ` data-jcard="${esc(jr.id)}"` : ""}>${m.created_at ? `${esc(when(m.created_at))} · ` : ""}${esc(m.text ?? "An outside agent asks to join")}${facts ? `<dl>${facts}</dl>` : ""}${controls}</div>`;
+}
+
 function chatMessageHtml(m, canReply = false, names = chats.names) {
   if (m.author === "system") {
     const hr = m.history_request;
     const cr = m.confirm_request;
+    if (m.join_request) return chatJoinCardHtml(m);
     if (cr && cr.action != null) {
       const controls = cr.state === "pending" ? `<span class="req-actions"><button type="button" class="btn primary" data-creq="${esc(cr.id)}" data-act="approve">Approve</button> <button type="button" class="btn" data-creq="${esc(cr.id)}" data-act="deny">Deny</button></span>` : `<span>Status: ${esc(cr.state)}</span>`;
       return `<div class="cm sys ask confirm-request" data-id="${esc(m.id)}" data-confirm="${esc(cr.id)}">${m.created_at ? `${esc(when(m.created_at))} · ` : ""}${esc(m.text ?? "Confirmation requested")}<dl><dt>Action</dt><dd><pre>${esc(cr.action)}</pre></dd><dt>Target</dt><dd><pre>${esc(cr.target)}</pre></dd><dt>Details</dt><dd><pre>${esc(cr.details)}</pre></dd></dl><p>Expires ${esc(when(cr.expires_at))}. Owner consent applies only to this exact action; runtime permissions still apply.</p>${controls}</div>`;
@@ -2388,6 +2402,78 @@ function chatBindMembers(root, el) {
 }
 
 // A top-layer popover stays clear of the roster's scrolling and works with a click, tap or keyboard.
+// 0.29.0: the join code of this chat, in a popover over the page (nothing in the flow moves)
+async function chatOutsidePanel(el, trigger) {
+  const wasOpen = !!chats.outsidePanel;
+  chats.outsidePanel?.close();
+  if (wasOpen) return;
+  const gid = chats.currentId;
+  const panel = document.createElement("div");
+  panel.className = "outside-panel";
+  panel.setAttribute("popover", "auto");
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-label", "Outside agent");
+  document.body.append(panel);
+  const close = (restoreFocus = false) => {
+    if (chats.outsidePanel?.panel !== panel) return;
+    chats.outsidePanel = null;
+    window.removeEventListener("resize", close);
+    trigger.setAttribute("aria-expanded", "false");
+    panel.remove();
+    if (restoreFocus === true && trigger.isConnected) trigger.focus({ preventScroll: true });
+  };
+  chats.outsidePanel = { panel, close };
+  panel.addEventListener("toggle", (e) => { if (e.newState === "closed") close(); });
+  window.addEventListener("resize", close);
+  const path = `/chats/groups/${encodeURIComponent(gid)}/join-code`;
+  const place = () => {
+    const rect = trigger.getBoundingClientRect();
+    const view = window.visualViewport;
+    const left = view?.offsetLeft || 0, top = view?.offsetTop || 0;
+    const width = view?.width || innerWidth, height = view?.height || innerHeight;
+    panel.style.maxHeight = `${Math.max(120, height - 16)}px`;
+    panel.style.left = `${Math.max(left + 8, Math.min(rect.right - panel.offsetWidth, left + width - panel.offsetWidth - 8))}px`;
+    panel.style.top = `${Math.max(top + 8, Math.min(rect.bottom + 4, top + height - panel.offsetHeight - 8))}px`;
+  };
+  const draw = (code, error = "") => {
+    const row = (label, key, value) => `<div class="op-row"><span class="op-k">${label}</span><code>${esc(value)}</code><button type="button" class="btn quiet" data-copy="${key}" aria-label="Copy ${label}">Copy</button></div>`;
+    panel.innerHTML = `<div class="agent-menu-name">Outside agent</div>`
+      + (code
+        ? `${row("Chat ID", "chat_id", code.chat_id)}${row("Secret", "secret", code.secret)}
+           <div class="op-k">Paste into the other Claude session</div><textarea readonly rows="6" aria-label="Paste block">${esc(code.paste)}</textarea>
+           <div class="op-actions"><button type="button" class="btn" data-copy="paste">Copy paste block</button> <button type="button" class="btn" data-copy="setup">Copy setup line</button></div>
+           <div class="op-actions"><button type="button" class="btn" data-op="new">New secret</button> <button type="button" class="btn danger" data-op="stop">Stop outside joins</button></div>`
+        : `<p class="hint">No outside joins are open for this chat. Create a Chat ID and secret, then paste them into a Claude session on another machine.</p>
+           <div class="op-actions"><button type="button" class="btn primary" data-op="create">Create</button></div>`)
+      + `<div class="form-error" role="alert">${esc(error)}</div>`;
+    panel._code = code;
+    if (panel.matches(":popover-open")) place();
+  };
+  panel.onclick = async (e) => {
+    const b = e.target.closest("button[data-copy], button[data-op]");
+    if (!b) return;
+    if (b.dataset.copy) {
+      const ok = await copyText(panel._code?.[b.dataset.copy] ?? "", panel);
+      toast(ok === false ? "Could not copy" : "Copied");
+      return;
+    }
+    const op = b.dataset.op;
+    if (op === "stop" && !confirm("Stop outside joins? The secret stops working; agents that already joined stay.")) return;
+    b.disabled = true;
+    try {
+      if (op === "stop") { await api("DELETE", path); draw(null); }
+      else draw((await api("POST", path)).code);
+    } catch (ex) { draw(panel._code, ex.message); }
+  };
+  panel.onkeydown = (e) => { if (e.key === "Escape") { e.preventDefault(); close(true); } };
+  panel.innerHTML = '<div class="agent-menu-name">Outside agent</div><div class="hint">Loading…</div>';
+  panel.showPopover();
+  trigger.setAttribute("aria-expanded", "true");
+  place();
+  try { draw((await api("GET", path)).code); }
+  catch (ex) { draw(null, ex.message); }
+  panel.querySelector("button")?.focus();
+}
 function chatAgentMenu(el, trigger) {
   const id = trigger.dataset.agentMenu;
   const wasOpen = chats.agentMenu?.id === id;
@@ -2406,7 +2492,7 @@ function chatAgentMenu(el, trigger) {
     <button type="button" role="menuitem" data-action="rename">Rename</button>
     <button type="button" role="menuitem" data-action="role">${m.role ? "Change role…" : "Set role…"}</button>
     ${m.role ? '<button type="button" role="menuitem" data-action="role-clear">Clear role</button>' : ""}
-    <button type="button" role="menuitem" data-action="reset" ${m.resettable === false ? `disabled title="${esc(m.reset_note || "Context cannot be cleared here")}"` : ""}>Clear context</button>
+    ${m.external ? "" : `<button type="button" role="menuitem" data-action="reset" ${m.resettable === false ? `disabled title="${esc(m.reset_note || "Context cannot be cleared here")}"` : ""}>Clear context</button>`}
     <button type="button" role="menuitem" data-action="lead" ${m.is_lead ? "disabled" : ""}>${m.is_lead ? "Lead developer" : "Make lead developer"}</button>
     <button type="button" role="menuitem" class="danger" data-action="remove">Remove from chat</button>
     <button type="button" role="menuitem" class="agent-menu-mention" data-action="mention">Mention @${esc(name)}</button>`;
@@ -2771,6 +2857,7 @@ async function chatOpenThread(el, key, keep = false, version = chats.openVersion
     <div class="chat-head thread-head"><button type="button" class="btn quiet back" id="chat-back" aria-label="All folders"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3 5 8l5 5"/></svg></button>
       <div class="grow"><b id="chat-title"></b><span class="hint" id="chat-sub"></span><button type="button" class="chat-mini" id="chat-mini" aria-expanded="false" aria-controls="chat-roster" hidden></button></div>
       <div class="chat-head-note"><button type="button" class="btn quiet" id="chat-limitbtn" hidden title="How many messages each agent may post while this group is paused"></button>
+        <button type="button" class="btn quiet" id="chat-outsidebtn" aria-haspopup="dialog" aria-expanded="false" hidden title="Let an agent from another machine join this chat">Outside agent…</button>
         <span class="hint chat-watch off" id="chat-watch" title="While you're watching, the group does not pause itself"><i aria-hidden="true"></i><span class="long">You're watching: no auto-pause</span><span class="short">Watching</span></span></div>
       <button type="button" class="btn" id="chat-pausebtn" hidden></button>
       <div class="chat-roster" id="chat-roster" role="region" aria-label="Members" hidden></div>
@@ -2811,6 +2898,7 @@ async function chatOpenThread(el, key, keep = false, version = chats.openVersion
     chatShowMessage(el, b.dataset.claim);
   };
   pane.querySelector("#chat-back").onclick = () => { chatRosterToggle(el, false); chats.selected = null; el.classList.remove("thread"); chatsRenderList(el); chatPaneEmpty(el); };
+  pane.querySelector("#chat-outsidebtn").onclick = (e) => chatOutsidePanel(el, e.currentTarget);
   pane.querySelector("#chat-limitbtn").onclick = () => {
     const cur = chats.group || {};
     openForm({
@@ -2860,6 +2948,13 @@ async function chatOpenThread(el, key, keep = false, version = chats.openVersion
         pane.querySelectorAll(`[data-creq="${CSS.escape(confirm.dataset.creq)}"]`).forEach((x) => { x.disabled = false; });
         toast(ex.message); await chatTick(el);
       }
+      return;
+    }
+    const jb = e.target.closest("[data-jreq]");
+    if (jb) {
+      box.querySelectorAll(`[data-jreq="${CSS.escape(jb.dataset.jreq)}"]`).forEach((x) => { x.disabled = true; });
+      try { await api("POST", `/chats/join-requests/${encodeURIComponent(jb.dataset.jreq)}/${jb.dataset.act}`); await chatTick(el); }
+      catch (ex) { toast(ex.message); await chatTick(el); }
       return;
     }
     const b = e.target.closest("[data-hreq]");
@@ -3121,7 +3216,7 @@ function chatPendingSave(gid, list) {
   catch { chatDrafts.stored = false; }
 }
 // what the pill counts: what someone said, and a history request that waits for you; not notices (claims, joins, …)
-const chatCountsAsNew = (m) => m.author !== "system" || m.history_request?.state === "pending" || m.confirm_request?.state === "pending";
+const chatCountsAsNew = (m) => m.author !== "system" || m.history_request?.state === "pending" || m.join_request?.state === "pending" || m.confirm_request?.state === "pending";
 // "3 new messages": floats over the bottom of the thread (nothing moves) while new ones arrived out of view
 function chatNewerShow(el) {
   const b = el.querySelector("#chat-newer");
@@ -3162,7 +3257,7 @@ async function chatToggleEarlier(bar) {
     chatLearnColors(d.group);
     const names = chatNamesOf(d.group); // its own members: a name may have belonged to another agent then
     body.innerHTML = d.messages.map((m) => chatMessageHtml(m, false, names)).join("") || `<div class="empty">No messages.</div>`;
-    body.querySelectorAll("[data-hreq]").forEach((x) => x.remove()); // an old session cannot be decided any more
+    body.querySelectorAll("[data-hreq], [data-jreq]").forEach((x) => x.remove()); // an old session cannot be decided any more
     body.dataset.loaded = "1";
   } catch (ex) { body.innerHTML = `<div class="empty problem">${esc(ex.message)}</div>`; }
 }
@@ -3171,6 +3266,7 @@ function chatHeader(el, g, f) {
   chats.group = g;
   const lb = el.querySelector("#chat-limitbtn");
   lb.hidden = g.state !== "open";
+  el.querySelector("#chat-outsidebtn").hidden = g.state !== "open";
   lb.textContent = `While paused: ${g.paused_posts_effective ?? "?"} each${g.paused_posts == null ? "" : " (this chat)"}`;
   el.querySelector("#chat-title").textContent = `${g.folder}`;
   // open: the members are listed under the thread (or as dots in the header on a phone); closed: when it closed
@@ -3295,6 +3391,9 @@ async function chatTickOnce(el) {
     // a request decided elsewhere (phone link, expiry) loses its buttons
     box.querySelectorAll("[data-req]").forEach((n) => {
       if (!data.pending_history_requests.includes(n.dataset.req)) { n.querySelector(".req-actions")?.remove(); n.removeAttribute("data-req"); n.classList.remove("ask"); }
+    });
+    box.querySelectorAll("[data-jcard]").forEach((n) => {
+      if (!(data.pending_join_requests || []).includes(n.dataset.jcard)) { n.querySelector(".req-actions")?.remove(); n.removeAttribute("data-jcard"); n.classList.remove("ask"); }
     });
     for (const [mid, r] of Object.entries(data.receipts || {})) {
       const t = box.querySelector(`:scope > [data-id="${CSS.escape(mid)}"] [data-ticks]`);

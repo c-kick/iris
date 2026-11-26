@@ -355,3 +355,35 @@ def test_typing_stays_cheap_with_a_long_thread():
     # the box is a layout boundary (an edit inside never reaches the page), its height measured on a hidden copy
     assert "contain: strict" in _rule(".chat-compose textarea#chat-text")
     assert "mirror.scrollHeight" in fn and 'if (ta.style.height !== h) ta.style.height = h;' in fn
+
+
+# --- outside agents (0.29.0) ---
+
+def test_outside_agent_panel_is_a_popover_not_content_in_the_flow():
+    assert 'id="chat-outsidebtn"' in JS and "Outside agent…" in JS
+    assert "/join-code" in JS
+    panel = JS[JS.index("function chatOutsidePanel("):]
+    panel = panel[:panel.index("\n}\n")]
+    assert 'setAttribute("popover", "auto")' in panel and "showPopover()" in panel
+    assert "position: fixed" in _rule(".outside-panel")
+    for call in ("New secret", "Stop outside joins", "Create"):
+        assert call in panel
+    assert 'role", "alert"' in panel or 'role="alert"' in panel  # the refusal (no external_url) shows inline
+
+
+def test_outside_panel_and_tag_follow_the_theme_and_no_status_colour_for_agents():
+    for sel in (".outside-panel", ".outside-tag"):
+        rule = _rule(sel)
+        assert "var(--" in rule
+        assert not re.search(r"#[0-9a-fA-F]{3,8}\b", rule), f"{sel} uses theme variables, no literal colours"
+    assert "var(--warn)" not in _rule(".outside-tag") and "var(--bad)" not in _rule(".outside-tag")
+
+
+def test_external_members_are_tagged_and_cannot_be_cleared():
+    assert 'class="outside-tag"' in JS and "m.external" in JS
+    assert 'm.external ? "" : `<button type="button" role="menuitem" data-action="reset"' in JS
+
+
+def test_join_request_tag_on_the_folder_row_and_card_buttons():
+    assert "pending_join_requests ?" in JS and "join request" in JS
+    assert "data-jreq" in JS and "/chats/join-requests/" in JS
