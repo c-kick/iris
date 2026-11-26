@@ -364,8 +364,15 @@ class ChatFiles:
         return f
 
     # ------------------------------------------------------------------ what an agent is handed
-    def for_agent(self, f: StoredFile, offset: int = 0, limit: int | None = None) -> AgentView:
-        """Decodes images: call it from a worker thread."""
+    def for_agent(self, f: StoredFile, offset: int = 0, limit: int | None = None, external: bool = False) -> AgentView:
+        """Decodes images: call it from a worker thread. external: an outside agent has no `notify-chat` on this
+        host, so what it cannot be handed is not available to it at all."""
+        view = self._for_agent(f, offset, limit)
+        if external and view.kind == "other":
+            return AgentView("other", f"{f.name} ({f.type}, {size_text(f.size)}) is not available to outside agents")
+        return view
+
+    def _for_agent(self, f: StoredFile, offset: int = 0, limit: int | None = None) -> AgentView:
         if f.data is None:
             return AgentView("expired", f"file expired on {(f.purged_at or '')[:10]}")
         if f.kind == "text":

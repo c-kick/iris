@@ -882,8 +882,11 @@ def _group_out(svc: NotifyService, g: Any, show_text: bool) -> dict[str, Any]:
                         "model": model_label(m["model"]), "model_id": m["model"],
                         "tmux": m["tmux"] if show_text else None,  # a session name can name a project
                         # 0.22.0: can the owner clear its context from here (needs tmux; Codex: its window's)
-                        "resettable": m["kind"] != "claude" or bool(m["tmux"]),
-                        "reset_note": None if (m["kind"] != "claude" or m["tmux"]) else "not running in tmux"})
+                        "resettable": not m["external"] and (m["kind"] != "claude" or bool(m["tmux"])),
+                        "reset_note": ("outside agent" if m["external"] else
+                                       None if (m["kind"] != "claude" or m["tmux"]) else "not running in tmux"),
+                        # 0.29.0: an outside agent; the label is what it wrote about itself: the owner's page only
+                        "external": bool(m["external"]), "label": m["label"] if show_text else None})
     presences = ([{"kind": p["kind"], "since": p["started_at"]} for p in svc.db.query(
         "SELECT kind, started_at FROM chat_presence WHERE host=? AND folder=? ORDER BY rowid", (g["host"], g["folder"]))]
         if g["state"] == "open" else [])

@@ -11,12 +11,13 @@ import httpx
 import pytest
 
 from notify.auth import hash_token
-from notify.chat import MEMBER_GONE
+from notify.chat import MEMBER_GONE, MemberGone
 from notify.chat_external import JOIN_REFUSED
 from notify.core import Invalid, NotFound, TooMany
 from notify.db import iso, new_id
 from notify.store import MasterKey
 from tests.test_admin import H, fresh, setup_admin  # noqa: F401  (fixture re-export)
+from tests.test_chat_api import chatlive  # noqa: F401  (fixture re-export)
 from tests.test_chat_core import AGENT, FOLDER, NOHOST, build, join
 
 BASE = "https://notify.example.org"
@@ -568,3 +569,290 @@ def test_join_push_text_hidden_from_bearer_viewers(ext):
     n = s.db.one("SELECT * FROM notifications")
     assert "desk" in NotifyService._shown_message(n, Client("x", frozenset({Scope.admin}), via_session=True))
     assert "desk" not in NotifyService._shown_message(n, Client("x", frozenset({Scope.admin})))
+
+
+# ---------------------------------------------------------------- Task 3: relay, guard, frames, liveness
+
+def outsider(s, code, label="desk", model=None):
+    """An approved and collected outside member: the collect answer."""
+    out = ask(s, code, label=label, model=model, ip=f"10.2.{len(s.db.query('SELECT 1 FROM chat_join_requests'))}.1")
+    s.chat.external.decide(rid_of(out), True)
+    return status(s, out)
+
+
+def mid_of(s, got):
+    return got["member_handle"].split(":")[0]
+
+
+def seen(s, member_id, t):
+    with s.db.tx() as c:
+        c.execute("UPDATE chat_members SET last_seen_at=? WHERE id=?", (iso(t), member_id))
+
+
+def test_relay_never_claims_external_wake(ext):
+    s, _ = ext
+    j, code = open_chat(s)
+    e = outsider(s, code)
+    s.chat.post_owner(j["group_id"], "hello all")
+    wk = {r["member_id"]: r["state"] for r in s.db.query("SELECT * FROM chat_wakes")}
+    assert wk == {j["member_id"]: "pending", mid_of(s, e): "pending"}
+    got = asyncio.run(s.chat.claim_host(AGENT, "w1", 0))
+    assert got["member_id"] == j["member_id"]
+    assert asyncio.run(s.chat.claim_host(AGENT, "w1", 0)) is not None  # w1 still holds its own claim
+    assert asyncio.run(s.chat.claim_host(AGENT, "w2", 0)) is None  # the outside wake is nobody's to claim
+    assert s.db.scalar("SELECT state FROM chat_wakes WHERE member_id=?", (mid_of(s, e),)) == "pending"
+    assert [m["member_id"] for m in s.chat.heartbeat(AGENT, [])["members"]] == [j["member_id"]]
+    old = s.db.scalar("SELECT last_seen_at FROM chat_members WHERE id=?", (mid_of(s, e),))
+    s.chat.now = (lambda t=s.chat.now() + timedelta(minutes=1): t)
+    s.chat.heartbeat(AGENT, [{"member_id": mid_of(s, e)}])  # a relay cannot vouch for it either
+    assert s.db.scalar("SELECT last_seen_at FROM chat_members WHERE id=?", (mid_of(s, e),)) == old
+    with pytest.raises(NotFound):
+        s.chat.confirm(AGENT, s.db.scalar("SELECT id FROM chat_wakes WHERE member_id=?", (mid_of(s, e),)), "w1")
+    with pytest.raises(NotFound):
+        s.chat.release(AGENT, s.db.scalar("SELECT id FROM chat_wakes WHERE member_id=?", (mid_of(s, e),)), "w1")
+
+
+def test_relay_sweep_spares_external_until_10_min(ext):
+    s, clock = ext
+    j, code = open_chat(s)
+    e = outsider(s, code)
+    eid = mid_of(s, e)
+    s.chat.started_at = clock["t"] - timedelta(hours=2)
+
+    def relay_sweep():
+        s.chat.relay_seen["host-a"] = (clock["t"] - timedelta(hours=1), clock["t"])
+        seen(s, j["member_id"], clock["t"])  # the local member keeps heartbeating
+        s.chat.sweep()
+
+    seen(s, eid, clock["t"] - timedelta(minutes=9))
+    relay_sweep()
+    assert s.db.scalar("SELECT left_at FROM chat_members WHERE id=?", (eid,)) is None
+    seen(s, eid, clock["t"] - timedelta(minutes=10, seconds=1))
+    relay_sweep()
+    row = s.db.one("SELECT * FROM chat_members WHERE id=?", (eid,))
+    assert row["left_at"] and row["leave_reason"] == "stale"
+    assert s.db.scalar("SELECT text FROM chat_messages WHERE text LIKE '%left the chat%' ORDER BY rowid DESC") == \
+        f"Claude {e['name']} left the chat (no longer reachable)"
+
+
+def test_external_sweep_needs_no_relay(ext):
+    s, clock = ext
+    j, code = open_chat(s)
+    e = outsider(s, code)
+    seen(s, j["member_id"], clock["t"])
+    seen(s, mid_of(s, e), clock["t"] - timedelta(minutes=11))
+    assert not s.chat.relay_seen
+    s.chat.sweep()
+    assert s.db.scalar("SELECT leave_reason FROM chat_members WHERE id=?", (mid_of(s, e),)) == "stale"
+
+
+def test_external_handle_refused_on_bearer_paths(chatlive):  # noqa: F811
+    srv = chatlive
+    srv.service.config.server.external_url = BASE
+    chat = srv.service.chat
+    r = srv.client("hosta").post("/v1/chat/join", json={"kind": "claude", "session_id": "s1", "folder": FOLDER,
+                                                        "pid": 5, "pid_start": "x-s1"})
+    j = r.json()
+    code = chat.external.create_code(j["group_id"])
+    out = chat.external.request_join(code["chat_id"], code["secret"], "desk", None, IP)
+    chat.external.decide(rid_of(out), True)
+    e = status(srv.service, out)
+    for who in ("hosta", "bot"):
+        c = srv.client(who)
+        assert c.post("/v1/chat/leave", headers={"X-Member-Handle": e["member_handle"]}).status_code == 404
+        assert c.get("/v1/chat/files/cf_x", headers={"X-Member-Handle": e["member_handle"]}).status_code == 404
+    from notify.core import Client
+    from notify.models import Scope
+    for cl in (Client("hosta", frozenset({Scope.chat})), Client("bot", frozenset({Scope.chat}))):
+        with pytest.raises(MemberGone):
+            chat.check_handle_host(cl, e["member_handle"])
+    assert chat.member_from_handle(e["member_handle"])["external"] == 1  # still a live member
+    assert chat.check_handle_host(Client("hosta", frozenset({Scope.chat})), j["member_handle"]) is None
+
+
+def test_external_handle_refused_by_check_handle_host_unit(ext):
+    s, _ = ext
+    j, code = open_chat(s)
+    e = outsider(s, code)
+    for cl in (AGENT, NOHOST):
+        with pytest.raises(MemberGone):
+            s.chat.check_handle_host(cl, e["member_handle"])
+    s.chat.check_handle_host(NOHOST, j["member_handle"])  # a local handle is not touched by it
+
+
+def test_local_handle_refused_by_external_check(ext):
+    s, _ = ext
+    j, code = open_chat(s)
+    outsider(s, code)
+    with pytest.raises(MemberGone) as local:
+        s.chat.external.check(j["member_handle"])
+    with pytest.raises(MemberGone) as junk:
+        s.chat.external.check("garbage")
+    with pytest.raises(MemberGone) as unknown:
+        s.chat.external.check("mem_nope:secret")
+    assert str(local.value) == str(junk.value) == str(unknown.value) == MEMBER_GONE
+    with pytest.raises(MemberGone):
+        s.chat.external.check(None)  # type: ignore[arg-type]
+
+
+def test_external_check_stamps_and_ends(ext):
+    s, clock = ext
+    j, code = open_chat(s)
+    e = outsider(s, code)
+    eid = mid_of(s, e)
+    clock["t"] += timedelta(minutes=3)
+    row = s.chat.external.check(e["member_handle"], tool_call=False)
+    assert row["last_seen_at"] == iso(clock["t"]) and row["status"] is None
+    row = s.chat.external.check(e["member_handle"])
+    assert row["status"] == "busy"
+    s.chat.remove_member(eid, "removed")
+    with pytest.raises(MemberGone):
+        s.chat.external.check(e["member_handle"])
+
+
+def test_external_frame_says_outside_agent(ext):
+    s, _ = ext
+    j, code = open_chat(s)
+    e = outsider(s, code, label="my-secret-label")
+    posted = s.chat.post(e["member_handle"], "hello from outside")
+    text = s.chat.framed_text(posted["message_id"], j["member_id"])
+    assert f"Claude {e['name']} (outside agent)" in text
+    assert "my-secret-label" not in text and "host-a:" not in text and FOLDER not in text
+    msgs = s.chat.read(j["member_handle"], all=True)
+    assert "my-secret-label" not in json.dumps(msgs)
+    me = next(m for m in msgs["members"] if m["name"] == e["name"])
+    assert me["external"] is True and "label" not in me
+
+
+def test_stale_external_comes_back(ext):
+    s, clock = ext
+    j, code = open_chat(s)
+    e = outsider(s, code)
+    eid = mid_of(s, e)
+    clock["t"] += timedelta(minutes=11)
+    seen(s, j["member_id"], clock["t"])
+    s.chat.sweep()
+    assert s.db.scalar("SELECT leave_reason FROM chat_members WHERE id=?", (eid,)) == "stale"
+    clock["t"] += timedelta(minutes=30)
+    row = s.chat.external.check(e["member_handle"])
+    assert row["left_at"] is None and row["name"] == e["name"] and row["marker"] == e["marker"]
+    assert s.db.scalar("SELECT text FROM chat_messages ORDER BY rowid DESC LIMIT 1") == f"Claude {e['name']} is back"
+    assert s.chat.post(e["member_handle"], "again")["message_id"]  # the old handle works again
+    # past the hour, or after a removal, it stays out
+    s.chat.remove_member(eid, "stale")
+    clock["t"] += timedelta(hours=2)
+    with pytest.raises(MemberGone):
+        s.chat.external.check(e["member_handle"])
+
+
+def test_stale_external_not_back_in_closed_group(ext):
+    s, clock = ext
+    j, code = open_chat(s)
+    e = outsider(s, code)
+    s.chat.remove_member(mid_of(s, e), "stale")
+    s.chat.leave(j["member_handle"])  # last member: the group closes
+    with pytest.raises(MemberGone):
+        s.chat.external.check(e["member_handle"])
+
+
+def test_hook_cannot_touch_external(ext):
+    s, _ = ext
+    j, code = open_chat(s)
+    e = outsider(s, code)
+    eid = mid_of(s, e)
+    sid = s.db.scalar("SELECT session_id FROM chat_members WHERE id=?", (eid,))
+    before = dict(s.db.one("SELECT * FROM chat_members WHERE id=?", (eid,)))
+    with pytest.raises(NotFound):
+        s.chat.set_status(AGENT, kind="claude", session_id=sid, status="free")
+    assert dict(s.db.one("SELECT * FROM chat_members WHERE id=?", (eid,))) == before
+    with pytest.raises(Invalid):
+        join(s, "ext-x")
+    with pytest.raises(Invalid):
+        s.chat.presence(AGENT, kind="claude", session_id="ext-y", folder=FOLDER, pid=1, pid_start="x")
+
+
+def test_reset_skips_external(ext):
+    s, _ = ext
+    j, code = open_chat(s)
+    e = outsider(s, code)
+    with s.db.tx() as c:
+        c.execute("UPDATE chat_members SET status='free', tmux='a:0.0' WHERE group_id=?", (j["group_id"],))
+    out = s.chat.request_reset(j["group_id"])
+    assert [r["member_id"] for r in out["resets"]] == [j["member_id"]]
+    assert s.db.scalar("SELECT COUNT(*) FROM chat_resets WHERE member_id=?", (mid_of(s, e),)) == 0
+    with pytest.raises(Invalid):
+        s.chat.request_reset(j["group_id"], names=[e["name"]])
+
+
+def test_tool_call_confirms_waiter_batch(ext):
+    s, _ = ext
+    j, code = open_chat(s)
+    e = outsider(s, code)
+    eid = mid_of(s, e)
+    mine = s.chat.post(j["member_handle"], "one")["message_id"]
+    wid = s.db.scalar("SELECT id FROM chat_wakes WHERE member_id=? AND message_id=?", (eid, mine))
+    with s.db.tx() as c:
+        c.execute("UPDATE chat_wakes SET state='claimed', waiter_id=? WHERE id=?", (f"ext:{eid}", wid))
+    s.chat.external.check(e["member_handle"], tool_call=False)
+    assert s.db.scalar("SELECT state FROM chat_wakes WHERE id=?", (wid,)) == "claimed"
+    s.chat.external.check(e["member_handle"])
+    assert s.db.scalar("SELECT state FROM chat_wakes WHERE id=?", (wid,)) == "delivered"
+    rowid = s.db.scalar("SELECT rowid FROM chat_messages WHERE id=?", (mine,))
+    assert s.db.scalar("SELECT last_read_rowid FROM chat_members WHERE id=?", (eid,)) >= rowid
+    assert s.chat.read(e["member_handle"])["messages"] == []  # group_read does not repeat it
+
+
+def test_status_unknown_after_two_minutes(ext):
+    s, clock = ext
+    j, code = open_chat(s)
+    e = outsider(s, code)
+    eid = mid_of(s, e)
+    s.chat.external.check(e["member_handle"])
+    seen(s, j["member_id"], clock["t"])
+    clock["t"] += timedelta(seconds=100)
+    seen(s, j["member_id"], clock["t"])
+    s.chat.sweep()
+    assert s.db.scalar("SELECT status FROM chat_members WHERE id=?", (eid,)) == "busy"
+    clock["t"] += timedelta(seconds=30)
+    seen(s, j["member_id"], clock["t"])
+    s.chat.external.waiting[eid] = 1  # an open waiter keeps its status
+    s.chat.sweep()
+    assert s.db.scalar("SELECT status FROM chat_members WHERE id=?", (eid,)) == "busy"
+    s.chat.external.waiting.clear()
+    s.chat.sweep()
+    assert s.db.scalar("SELECT status FROM chat_members WHERE id=?", (eid,)) is None
+
+
+def test_group_close_ends_external_membership(ext):
+    s, _ = ext
+    j, code = open_chat(s)
+    e = outsider(s, code)
+    s.chat.leave(j["member_handle"])
+    assert s.db.scalar("SELECT state FROM chat_groups WHERE id=?", (j["group_id"],)) == "open"  # a lone outsider keeps it open
+    s.chat.leave(e["member_handle"])
+    assert s.db.scalar("SELECT state FROM chat_groups WHERE id=?", (j["group_id"],)) == "closed"
+    with pytest.raises(MemberGone):
+        s.chat.external.check(e["member_handle"])
+
+
+def test_file_note_for_outside_agents(ext):
+    from notify.chat_files import StoredFile
+    s, _ = ext
+    f = StoredFile("cf_x", "msg_x", "grp_x", "a.bin", "application/octet-stream", 5, "other", None, None, b"12345",
+                   None, iso(s.chat.now()))
+    assert "notify-chat file cf_x" in s.chat.files.for_agent(f).note
+    v = s.chat.files.for_agent(f, external=True)
+    assert v.kind == "other" and "not available to outside agents" in v.note and "notify-chat" not in v.note
+
+
+def test_admin_member_json_for_external(adm2):
+    srv, b, bearer, j, out, pushed = adm2
+    chat = srv.service.chat
+    chat.external.decide(rid_of(out), True)
+    e = status(srv.service, out)
+    mem = lambda body: next(m for m in body["group"]["members"] if m["id"] == mid_of(srv.service, e))  # noqa: E731
+    m = mem(b.get(f"/admin/api/chats/{j['group_id']}/messages").json())
+    assert m["external"] is True and m["label"] == "desk (x)" and m["resettable"] is False
+    assert m["reset_note"] == "outside agent"
+    mb = mem(httpx.get(f"{srv.url}/admin/api/chats/{j['group_id']}/messages", headers=bearer).json())
+    assert mb["external"] is True and mb["label"] is None

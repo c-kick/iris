@@ -536,7 +536,8 @@ class Chat:
             out.append({"member_id": r["id"], "name": r["name"], "kind": r["kind"], "joined_at": r["joined_at"],
                         "is_lead": bool(r["is_lead"]), "role": r["role"], "role_set_by": r["role_set_by"],
                         "last_seen_at": r["last_seen_at"], "present": True, "status": status_words(v),
-                        "since": v["since"], "intent": r["intent"], "model": model_label(r["model"])})
+                        "since": v["since"], "intent": r["intent"], "model": model_label(r["model"]),
+                        "external": bool(r["external"])})  # never the label: the owner alone sees what it wrote
         return out
 
     def set_status(self, client: Client, *, kind: str, session_id: str, status: str,
@@ -556,8 +557,8 @@ class Chat:
         back = False
         with self.db.tx() as c:
             m = c.execute("SELECT m.id FROM chat_members m JOIN chat_groups g ON g.id=m.group_id WHERE g.host=?"
-                          " AND g.state='open' AND m.kind=? AND m.session_id=? AND m.left_at IS NULL",
-                          (host, kind, session_id)).fetchone()
+                          " AND g.state='open' AND m.kind=? AND m.session_id=? AND m.left_at IS NULL"
+                          " AND m.external=0", (host, kind, session_id)).fetchone()  # a hook never speaks for an outside agent
             if m is None:  # left as idle (shared process) and active again: back in the chat
                 idle = c.execute("SELECT m.* FROM chat_members m JOIN chat_groups g ON g.id=m.group_id WHERE g.host=?"
                                  " AND m.kind=? AND m.session_id=? AND m.leave_reason='idle' AND m.client_id=?"
@@ -758,10 +759,12 @@ class Chat:
 
     def check_handle_host(self, client: Client, member_handle: str) -> None:
         """MCP group tools: a client with a chat host may only use handles of members on that host."""
+        parsed = parse_handle(member_handle)
+        if parsed is not None and self.db.scalar("SELECT external FROM chat_members WHERE id=?", (parsed[0],)):
+            raise MemberGone()  # an outside agent's handle works on the token-free paths only, for every client
         host = getattr(self.svc.config.clients.get(client.id), "chat_host", None)
         if not host:
             return
-        parsed = parse_handle(member_handle)
         if parsed is None:
             raise MemberGone()
         g = (self.db.one("SELECT g.host FROM chat_members m JOIN chat_groups g ON g.id=m.group_id WHERE m.id=?",
@@ -782,6 +785,8 @@ class Chat:
             raise Invalid("session_id is required")
         if not SESSION_ID_RE.match(session_id):
             raise Invalid("session_id may only hold letters, digits, '_' and '-' (max 128, no leading '-')")
+        if session_id.startswith("ext-"):  # the synthetic ids of outside members: no hook can claim one
+            raise Invalid("session_id may not start with 'ext-'")
         return host, normalise_folder(folder)
 
     def _leave_other_folder(self, client: Client, host: str, folder: str, kind: str, session_id: str) -> None:
@@ -1380,7 +1385,7 @@ class Chat:
                       " AND state IN ('pending','approved')", (member_id,))
             self._event(c, "group.member_left", by, {"group_id": gid, "member_id": member_id, "reason": reason})
             self._add_message(c, gid, "system", None, f"{who(m['kind'], m['name'], member_id)} left the chat"
-                              + {"stale": " (no longer running)",
+                              + {"stale": " (no longer reachable)" if m["external"] else " (no longer running)",
                                  "idle": " (quiet for 2 hours)",  # 0.18.0 to 0.20.x only; kept for their rows
                                  "removed": " (removed by the owner)",
                                  "replaced": " (new session in the same window)"}.get(reason, ""))
@@ -1585,7 +1590,7 @@ class Chat:
             if g["state"] != "open":
                 raise Invalid("group is closed")
             open_members = c.execute("SELECT * FROM chat_members WHERE group_id=? AND left_at IS NULL"
-                                     " ORDER BY joined_at, rowid", (group_id,)).fetchall()
+                                     " AND external=0 ORDER BY joined_at, rowid", (group_id,)).fetchall()  # no /clear reaches an outside agent
             if names is not None:
                 by_name = {m["name"].casefold(): m for m in open_members if m["name"]}
                 targets = []
@@ -2325,10 +2330,12 @@ class Chat:
             return "the owner (admin page)"
         if msg["author"] == "system":
             return "Iris"
-        row = self.db.one("SELECT m.kind, m.name, g.host, g.folder FROM chat_members m"
+        row = self.db.one("SELECT m.kind, m.name, m.external, g.host, g.folder FROM chat_members m"
                           " JOIN chat_groups g ON g.id=m.group_id WHERE m.id=?", (msg["author_member_id"],))
         if row is None:
             return str(msg["author"])
+        if row["external"]:  # not on this host: no host or folder, and never the label it gave itself
+            return f"{who(row['kind'], row['name'], msg['author_member_id'])} (outside agent)"
         return f"{who(row['kind'], row['name'], msg['author_member_id'])} · {_clean_desc(row['host'] + ':' + row['folder'])}"
 
     def reply_line_for(self, msg: sqlite3.Row) -> str | None:
@@ -2461,7 +2468,7 @@ class Chat:
 
     def _claim_once(self, host: str, waiter: str) -> tuple[dict[str, Any], str] | None:
         base = ("SELECT w.* FROM chat_wakes w JOIN chat_members m ON m.id=w.member_id"
-                " JOIN chat_groups g ON g.id=m.group_id WHERE g.host=? AND m.left_at IS NULL AND"
+                " JOIN chat_groups g ON g.id=m.group_id WHERE g.host=? AND m.left_at IS NULL AND m.external=0 AND"
                 " (g.paused=0 OR (SELECT author FROM chat_messages WHERE id=w.message_id)='system') AND ")
         order = " ORDER BY w.rowid LIMIT 1"
         with self.db.tx() as c:
@@ -2519,23 +2526,27 @@ class Chat:
         with self.db.tx() as c:
             w = c.execute("SELECT w.id FROM chat_wakes w JOIN chat_members m ON m.id=w.member_id"
                           " JOIN chat_groups g ON g.id=m.group_id"
-                          " WHERE w.id=? AND g.host=? AND w.state='claimed' AND w.waiter_id=?",
+                          " WHERE w.id=? AND g.host=? AND m.external=0 AND w.state='claimed' AND w.waiter_id=?",
                           (wake_id, host, waiter)).fetchone()
             if w is None:
                 raise NotFound("wake not found")
-            c.execute("UPDATE chat_wakes SET state='delivered', finished_at=? WHERE id=?",
-                      (iso(self.now()), wake_id))
-            # a message delivered as a wake counts as read, but never past an older message still owed to the member
-            w2 = c.execute("SELECT w.member_id, (SELECT rowid FROM chat_messages WHERE id=w.message_id) AS rid"
-                           " FROM chat_wakes w WHERE w.id=?", (wake_id,)).fetchone()
-            low = c.execute("SELECT MIN(m.rowid) FROM chat_wakes w JOIN chat_messages m ON m.id=w.message_id"
-                            " WHERE w.member_id=? AND w.state IN ('pending','claimed','skipped')"
-                            " AND m.rowid > COALESCE((SELECT last_read_rowid FROM chat_members WHERE id=?), 0)",
-                            (w2["member_id"], w2["member_id"])).fetchone()[0]
-            upto = w2["rid"] if low is None else min(w2["rid"], low - 1)
-            c.execute("UPDATE chat_members SET last_read_rowid=MAX(COALESCE(last_read_rowid, 0), ?) WHERE id=?",
-                      (upto, w2["member_id"]))
+            self._confirm_wake(c, wake_id)
         self.svc._after_commit()
+
+    def _confirm_wake(self, c: sqlite3.Connection, wake_id: str) -> None:
+        """A wake was delivered (by the relay, or by an outside member's waiter answer): mark it and advance the
+        member's read mark."""
+        c.execute("UPDATE chat_wakes SET state='delivered', finished_at=? WHERE id=?", (iso(self.now()), wake_id))
+        # a message delivered as a wake counts as read, but never past an older message still owed to the member
+        w2 = c.execute("SELECT w.member_id, (SELECT rowid FROM chat_messages WHERE id=w.message_id) AS rid"
+                       " FROM chat_wakes w WHERE w.id=?", (wake_id,)).fetchone()
+        low = c.execute("SELECT MIN(m.rowid) FROM chat_wakes w JOIN chat_messages m ON m.id=w.message_id"
+                        " WHERE w.member_id=? AND w.state IN ('pending','claimed','skipped')"
+                        " AND m.rowid > COALESCE((SELECT last_read_rowid FROM chat_members WHERE id=?), 0)",
+                        (w2["member_id"], w2["member_id"])).fetchone()[0]
+        upto = w2["rid"] if low is None else min(w2["rid"], low - 1)
+        c.execute("UPDATE chat_members SET last_read_rowid=MAX(COALESCE(last_read_rowid, 0), ?) WHERE id=?",
+                  (upto, w2["member_id"]))
 
     def release(self, client: Client, wake_id: str, waiter: str) -> None:
         """The relay could not deliver the claimed wake: back to pending after a delay, or skipped after 5 tries."""
@@ -2547,7 +2558,7 @@ class Chat:
         with self.db.tx() as c:
             w = c.execute("SELECT w.id, w.attempts FROM chat_wakes w JOIN chat_members m ON m.id=w.member_id"
                           " JOIN chat_groups g ON g.id=m.group_id"
-                          " WHERE w.id=? AND g.host=? AND w.state='claimed' AND w.waiter_id=?",
+                          " WHERE w.id=? AND g.host=? AND m.external=0 AND w.state='claimed' AND w.waiter_id=?",
                           (wake_id, host, waiter)).fetchone()
             if w is None:
                 raise NotFound("wake not found")
@@ -2576,7 +2587,7 @@ class Chat:
                                   f"{who(r['kind'], r['name'], r['member_id'])}: {RESET_OUTCOMES['expired']}")
             gone = [r[0] for r in c.execute(
                 "SELECT m.id FROM chat_members m JOIN chat_groups g ON g.id=m.group_id WHERE g.host=?"
-                " AND m.left_at IS NULL AND m.reset_ended_at IS NOT NULL AND m.reset_ended_at<?",
+                " AND m.left_at IS NULL AND m.external=0 AND m.reset_ended_at IS NOT NULL AND m.reset_ended_at<?",
                 (host, iso(t - RESET_WINDOW)))]
             c.execute("UPDATE chat_members SET reset_at=NULL WHERE reset_at IS NOT NULL AND reset_at<?"
                       " AND reset_ended_at IS NULL", (iso(t - RESET_WINDOW),))
@@ -2601,12 +2612,12 @@ class Chat:
                 if self._rejoin_stale(c, client, host, mid, a, t):
                     back.append(mid)
                     continue
-                c.execute("UPDATE chat_members SET last_seen_at=? WHERE id=? AND left_at IS NULL AND group_id IN"
-                          " (SELECT id FROM chat_groups WHERE host=?)", (now, mid, host))
+                c.execute("UPDATE chat_members SET last_seen_at=? WHERE id=? AND left_at IS NULL AND external=0"
+                          " AND group_id IN (SELECT id FROM chat_groups WHERE host=?)", (now, mid, host))
                 c.execute("UPDATE chat_presence SET seen_at=? WHERE id=? AND host=?", (now, mid, host))
             rows = c.execute("SELECT m.id, m.kind, m.pid, m.pid_start, m.session_id, m.shared_process"
                              " FROM chat_members m JOIN chat_groups g ON g.id=m.group_id WHERE g.host=? AND m.left_at IS NULL"
-                             " ORDER BY m.joined_at, m.rowid", (host,)).fetchall()
+                             " AND m.external=0 ORDER BY m.joined_at, m.rowid", (host,)).fetchall()
             # sessions present without a chat are checked the same way (the relay needs no change for them), and
             # so are members swept as stale in the last hour whose group is still open: alive means they come back
             rows += c.execute("SELECT id, kind, pid, pid_start, session_id, shared_process FROM chat_presence"
@@ -2706,6 +2717,7 @@ class Chat:
         self.expire_history(now)
         self.expire_confirmations(now)
         self.external.expire_requests(now)
+        self.external.sweep(now)
         with self.db.tx() as c:
             c.execute("DELETE FROM chat_draft_leases WHERE COALESCE(retain_until, expires_at)<=?", (iso(now),))
             for row in c.execute("SELECT id FROM chat_groups WHERE state='open' AND draft_closure_pending=1").fetchall():
@@ -2717,7 +2729,7 @@ class Chat:
         hosts = [h for h, (since, last) in self.relay_seen.items() if now - last < window and now - since >= window]
         if now - self.started_at >= window and hosts:
             for r in self.db.query("SELECT m.id FROM chat_members m JOIN chat_groups g ON g.id=m.group_id"
-                                   " WHERE m.left_at IS NULL AND m.last_seen_at < ?"
+                                   " WHERE m.left_at IS NULL AND m.external=0 AND m.last_seen_at < ?"
                                    f" AND g.host IN ({','.join('?' * len(hosts))})", (stale_before, *hosts)):
                 self.remove_member(r["id"], "stale")
             for r in self.db.query("SELECT id FROM chat_presence WHERE seen_at < ?"

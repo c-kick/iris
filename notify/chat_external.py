@@ -37,6 +37,8 @@ JOIN_RATE_WINDOW = timedelta(minutes=10)  # ... in this time (wrong secrets coun
 JOIN_PENDING_MAX = 10  # undecided requests per chat
 LABEL_MAX = 80
 WAIT_SECONDS = 55
+STALE_SECONDS = 600  # an outside member not seen this long is gone (the relay's 180 s does not apply to it)
+UNKNOWN_SECONDS = 120  # no contact this long: its status shows unknown
 
 
 def _new_secret() -> str:
@@ -52,6 +54,8 @@ class ExternalChat:
         self.master_key: MasterKey | None = None
         # source IP -> times of its recent chat_join calls; in memory only (a restart gives a fresh window)
         self._joins: dict[str, list[datetime]] = {}
+        # member id -> open waiter connections (the waiter, Task 4, keeps it); such a member is "free"
+        self.waiting: dict[str, int] = {}
 
     @property
     def db(self):
@@ -319,3 +323,51 @@ class ExternalChat:
                  " error: the command has already waited 30 seconds), run the same command again unchanged. After a"
                  " gap, read what you missed with group_read(all=true).")
         return text
+
+    # ------------------------------------------------------------------ the external guard
+    def check(self, handle: str, tool_call: bool = True) -> Any:
+        """The outside member a handle belongs to, for the token-free paths. A handle of a local member, a garbage
+        handle and an ended membership are all one MemberGone. Any contact counts as seen; a stale member comes
+        back within the hour (the relay cannot report it alive). A tool call also proves that the waiter's last
+        answer arrived: those claimed wakes are confirmed."""
+        from .chat import STALE_REJOIN_SECONDS, MemberGone
+        parsed = parse_handle(handle) if isinstance(handle, str) and len(handle) <= 200 else None
+        row = self.db.one("SELECT * FROM chat_members WHERE id=? AND external=1", (parsed[0],)) if parsed else None
+        if row is None or not handle_matches(handle, row["id"], row["handle_sha256"]):
+            raise MemberGone()
+        t = self.chat.now()
+        now = iso(t)
+        back = False
+        with self.db.tx() as c:
+            m = c.execute("SELECT * FROM chat_members WHERE id=?", (row["id"],)).fetchone()
+            if m["left_at"] is not None:
+                g = c.execute("SELECT state FROM chat_groups WHERE id=?", (m["group_id"],)).fetchone()
+                if (m["leave_reason"] != "stale" or g["state"] != "open"
+                        or m["left_at"] < iso(t - timedelta(seconds=STALE_REJOIN_SECONDS))):
+                    raise MemberGone()
+                self.chat._take_back(c, m, t)
+                back = True
+            c.execute("UPDATE chat_members SET last_seen_at=? WHERE id=?", (now, m["id"]))
+            if tool_call:
+                c.execute("UPDATE chat_members SET status='busy', active_at=?,"
+                          " status_at=CASE WHEN status='busy' THEN status_at ELSE ? END WHERE id=?", (now, now, m["id"]))
+                for w in c.execute("SELECT id FROM chat_wakes WHERE member_id=? AND state='claimed' AND waiter_id=?"
+                                   " ORDER BY rowid", (m["id"], f"ext:{m['id']}")).fetchall():
+                    self.chat._confirm_wake(c, w["id"])
+            row = c.execute("SELECT * FROM chat_members WHERE id=?", (m["id"],)).fetchone()
+        if back or tool_call:
+            self.chat.svc._after_commit()
+        return row
+
+    def sweep(self, now: datetime) -> None:
+        """Outside members have no relay: unseen for 10 minutes they leave as stale, with no relay condition; after
+        2 minutes without contact their status shows unknown (unless a waiter is open)."""
+        for r in self.db.query("SELECT id FROM chat_members WHERE external=1 AND left_at IS NULL AND last_seen_at < ?",
+                               (iso(now - timedelta(seconds=STALE_SECONDS)),)):
+            self.chat.remove_member(r["id"], "stale")
+        quiet = self.db.query("SELECT id FROM chat_members WHERE external=1 AND left_at IS NULL AND status IS NOT NULL"
+                              " AND last_seen_at < ?", (iso(now - timedelta(seconds=UNKNOWN_SECONDS)),))
+        with self.db.tx() as c:
+            for r in quiet:
+                if not self.waiting.get(r["id"]):
+                    c.execute("UPDATE chat_members SET status=NULL, status_at=NULL WHERE id=?", (r["id"],))
