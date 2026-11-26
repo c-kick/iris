@@ -27,7 +27,7 @@ from .config import NotifyConfig
 from .core import NotifyService
 from .netguard import GuardedTransport
 from .db import Database
-from .mcp_server import SCOPE_KEY, build_mcp
+from .mcp_server import SCOPE_KEY, build_join_mcp, build_mcp
 from .providers import build_provider
 from .registrations import router as registration_router
 from .webpush_routes import router as webpush_router
@@ -71,6 +71,7 @@ def create_app(config: NotifyConfig | None = None, db_path: str | None = None, k
     config = store.load(seed=config, seed_path=os.environ.get("NOTIFY_CONFIG", "/config/notify.yaml"))
     holder: dict[str, Any] = {}
     mcp = build_mcp(lambda: holder["service"])
+    join_mcp = build_join_mcp(lambda: holder["service"])  # outside agents, no bearer: its own guard
 
     app = FastAPI(title="Iris", version=__version__,
                   description="Unified notification service: provider-agnostic REST + MCP.")
@@ -118,7 +119,7 @@ def create_app(config: NotifyConfig | None = None, db_path: str | None = None, k
             workers.check_devices()
         log.info("Iris started", extra={"version": __version__, "devices": list(cfg.devices),
                                               "providers": list(providers), "clients": list(cfg.clients)})
-        async with mcp.session_manager.run():
+        async with mcp.session_manager.run(), join_mcp.session_manager.run():
             try:
                 yield
             finally:
@@ -149,6 +150,8 @@ def create_app(config: NotifyConfig | None = None, db_path: str | None = None, k
     app.include_router(chat_decide_router)
     app.mount("/admin/static", StaticFiles(directory=ADMIN_UI), name="admin-static")
     for route in mcp.streamable_http_app().routes:
+        app.router.routes.append(route)
+    for route in join_mcp.streamable_http_app().routes:
         app.router.routes.append(route)
     app.add_middleware(MCPAuth, get_auth=lambda: app.state.auth)
 
