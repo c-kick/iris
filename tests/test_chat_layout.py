@@ -366,8 +366,10 @@ def test_outside_agent_panel_is_a_popover_not_content_in_the_flow():
     panel = panel[:panel.index("\n}\n")]
     assert 'setAttribute("popover", "auto")' in panel and "showPopover()" in panel
     assert "position: fixed" in _rule(".outside-panel")
+    body = JS[JS.index("function chatOutsideBodyHtml("):]
+    body = body[:body.index("\n}\n")]
     for call in ("New secret", "Stop outside joins", "Create"):
-        assert call in panel
+        assert call in panel + body
     assert 'role", "alert"' in panel or 'role="alert"' in panel  # the refusal (no external_url) shows inline
 
 
@@ -387,3 +389,30 @@ def test_external_members_are_tagged_and_cannot_be_cleared():
 def test_join_request_tag_on_the_folder_row_and_card_buttons():
     assert "pending_join_requests ?" in JS and "join request" in JS
     assert "data-jreq" in JS and "/chats/join-requests/" in JS
+
+
+# --- impromptu chats (0.30.0) ---
+
+def test_impromptu_chats_are_created_in_a_popover_and_closed_with_a_confirm():
+    assert "/chats/impromptu" in JS and 'id="chat-newimpromptu"' in JS
+    fn = JS[JS.index("function chatNewImpromptu("):]
+    fn = fn[:fn.index("\n}\n")]
+    assert 'setAttribute("popover", "auto")' in fn and "showPopover()" in fn
+    assert 'id="chat-closebtn"' in JS and "Close chat" in JS
+    assert "/close" in JS and "confirm(" in JS[JS.index("Close chat") - 600:JS.index("Close chat") + 900] or "confirm(" in JS
+    assert "position: fixed" in _rule(".impromptu-panel")
+
+
+def test_outside_panel_puts_the_paste_block_first_and_the_setup_line_in_details():
+    body = JS[JS.index("function chatOutsideBodyHtml("):]
+    body = body[:body.index("\n}\n")]
+    assert "<details>" in body and "Optional: MCP setup" in body
+    assert body.index("Paste block") < body.index("<details>") < body.index('data-copy="setup"')
+    assert 'data-op="stop"' in body and "impromptu" in body
+
+
+def test_impromptu_hides_the_folder_only_controls():
+    assert "g.impromptu" in JS[JS.index("function chatHeader("):]
+    thread = JS[JS.index("async function chatOpenThread("):]
+    thread = thread[:thread.index("\n}\n")]
+    assert "impromptu" in thread  # no earlier-chats bar for an impromptu chat

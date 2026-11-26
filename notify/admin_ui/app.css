@@ -604,6 +604,18 @@ html:has(.chats), body:has(.chats) { overflow: hidden; height: 100%; overscroll-
 .outside-panel .hint { padding: .3rem; }
 .outside-panel .form-error { padding: 0 .3rem; }
 .outside-panel .form-error:empty { display: none; }
+.outside-panel details { margin: .2rem .3rem; }
+.outside-panel summary { cursor: pointer; color: var(--muted); font-size: .8rem; padding: .3rem 0; }
+.impromptu-panel {
+  position: fixed; inset: auto; margin: 0; width: min(320px, calc(100vw - 16px));
+  padding: .5rem; border: 1px solid var(--line); border-radius: var(--radius-m);
+  background: var(--surface); color: var(--ink); box-shadow: var(--shadow-float); font-family: var(--font);
+}
+.impromptu-panel .op-k { display: block; color: var(--muted); font-size: .8rem; padding: .3rem .3rem 0; }
+.impromptu-panel input { display: block; width: calc(100% - .6rem); margin: .25rem .3rem; box-sizing: border-box; font: inherit; color: var(--ink); background: var(--bg, var(--surface)); border: 1px solid var(--line); border-radius: var(--radius-s); padding: .4rem .5rem; }
+.impromptu-panel .op-actions { display: flex; gap: .5rem; padding: .3rem; }
+.impromptu-panel .form-error { padding: 0 .3rem; }
+.impromptu-panel .form-error:empty { display: none; }
 #chat-outsidebtn[hidden] { display: none; }
 #chat-outsidebtn { font-size: .76rem; color: var(--muted); }
 .outside-tag { font-size: .7rem; font-weight: 500; color: var(--muted); border: 1px solid var(--line); border-radius: var(--radius-s); padding: 0 .3rem; }
@@ -646,7 +658,7 @@ html:has(.chats), body:has(.chats) { overflow: hidden; height: 100%; overscroll-
 .chat-roster .cmem-main { padding-block: .45rem; }
 .chat-roster .cmem .sub { white-space: normal; }
 .cmem .sub .noreset { color: var(--muted); }
-.chat-list-top { padding: .5rem .6rem; border-bottom: 1px solid var(--line-soft); }
+.chat-list-top { padding: .5rem .6rem; border-bottom: 1px solid var(--line-soft); display: flex; flex-direction: column; gap: .3rem; }
 .chat-list-top .btn { width: 100%; justify-content: flex-start; font-size: .8rem; }
 .chat-list-top .btn.on { background: var(--surface); box-shadow: inset 3px 0 0 var(--action); }
 .chat-folders { overflow: auto; flex: 1 1 auto; }

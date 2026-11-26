@@ -2154,10 +2154,15 @@ function chatGroupRow(g) {
   const atMark = chatAtShown(g) ? `<svg class="chat-bell chat-at-mark" viewBox="0 0 16 16" role="img" aria-label="An agent wrote to you" focusable="false"><title>An agent wrote to you</title>${CHAT_AT}</svg>` : "";
   const preview = lm ? `${CHAT_WHO[lm.author] || "Notice"}: ${chatPlain(lm.text_preview)}` : "No messages yet";
   return `<button type="button" class="chat-row${chatKey(g) === chats.selected ? " on" : ""}" data-key="${esc(chatKey(g))}">
-    <span class="t"><span class="name"><span class="dot${chatPresent(g) ? "" : " off"}" aria-hidden="true"></span>${esc(g.folder)}</span>
+    <span class="t"><span class="name"><span class="dot${chatPresent(g) ? "" : " off"}" aria-hidden="true"></span>${esc(chatTitleOf(g))}</span>
       <span class="r">${atMark}${bell}${g.unread ? `<span class="badge" aria-label="${g.unread} unread">${g.unread}</span>` : `<small>${esc(lm ? when(lm.created_at) : "")}</small>`}</span></span>
-    <span class="p">${esc(g.host)} · ${g.state === "open" ? `${g.adhoc ? "open on demand" : "open"} · ${chatAgentCount(g)}` : "closed"}${g.paused ? ` · <span class="paused-tag">paused</span>` : ""}${g.pending_history_requests ? ` · <span class="paused-tag">history request</span>` : ""}${g.pending_join_requests ? ` · <span class="paused-tag">join request</span>` : ""}${g.pending_confirm_requests ? ` · <span class="paused-tag">confirmation requested</span>` : ""}</span>
+    <span class="p">${g.impromptu ? `<span class="outside-tag">impromptu</span>` : esc(g.host)} · ${g.state === "open" ? `${g.adhoc ? "open on demand" : "open"} · ${chatAgentCount(g)}` : "closed"}${g.paused ? ` · <span class="paused-tag">paused</span>` : ""}${g.pending_history_requests ? ` · <span class="paused-tag">history request</span>` : ""}${g.pending_join_requests ? ` · <span class="paused-tag">join request</span>` : ""}${g.pending_confirm_requests ? ` · <span class="paused-tag">confirmation requested</span>` : ""}</span>
     <span class="p">${esc(preview)}</span></button>`;
+}
+
+// 0.30.0: an impromptu chat has a title the owner typed; a folder chat is named by its folder
+function chatTitleOf(g) {
+  return g.impromptu && g.title ? g.title : g.folder;
 }
 
 // "4 agents": the members still in an open chat, for the rail row
@@ -2378,13 +2383,16 @@ function chatsRenderList(el) {
   const list = el.querySelector("#chat-list");
   const press = chatListPressState(list, el);
   if (press.held) { press.pending = true; chatNavBadge(); return; }
-  const top = `<div class="chat-list-top"><button type="button" class="btn quiet${chats.foldersOpen ? " on" : ""}" id="chat-folders-btn">Folders · chats on or off</button></div>`;
+  const top = `<div class="chat-list-top"><button type="button" class="btn quiet${chats.foldersOpen ? " on" : ""}" id="chat-folders-btn">Folders · chats on or off</button>
+    <button type="button" class="btn quiet" id="chat-newimpromptu" aria-haspopup="dialog" aria-expanded="${chats.impromptuPanel ? "true" : "false"}">New impromptu chat…</button></div>`;
   list.innerHTML = top + (chats.folders.map((f) => chatGroupRow(f) + (chatKey(f) === chats.selected ? chatMembersHtml(f) : "")).join("")
     || `<div class="empty">No chats yet.</div>`);
   list.querySelectorAll("[data-key]").forEach((b) => (b.onclick = () => chatOpen(el, b.dataset.key)));
   chatBindMembers(list, el);
   const fb = list.querySelector("#chat-folders-btn");
   if (fb) fb.onclick = () => chatFolders(el);
+  const nb = list.querySelector("#chat-newimpromptu");
+  if (nb) nb.onclick = (e) => chatNewImpromptu(el, e.currentTarget);
   chatNavBadge();
 }
 
@@ -2401,13 +2409,29 @@ function chatBindMembers(root, el) {
   root.querySelectorAll("[data-claim]").forEach((b) => (b.onclick = () => chatShowMessage(el, b.dataset.claim)));
 }
 
+// The panel's content. The paste block comes first; the `claude mcp add` line is optional and folded away.
+// An impromptu chat has no folder to stop joins for, so only a new secret is offered there.
+function chatOutsideBodyHtml(code, impromptu) {
+  if (!code) return `<p class="hint">No outside joins are open for this chat. Create a Chat ID and secret, then paste them into a Claude session on another machine.</p>
+           <div class="op-actions"><button type="button" class="btn primary" data-op="create">Create</button></div>`;
+  const row = (label, key, value) => `<div class="op-row"><span class="op-k">${label}</span><code>${esc(value)}</code><button type="button" class="btn quiet" data-copy="${key}" aria-label="Copy ${label}">Copy</button></div>`;
+  return `<div class="op-k">Paste into the other Claude session</div><textarea readonly rows="6" aria-label="Paste block">${esc(code.paste)}</textarea>
+           <div class="op-actions"><button type="button" class="btn" data-copy="paste">Copy paste block</button></div>
+           ${row("Chat ID", "chat_id", code.chat_id)}${row("Secret", "secret", code.secret)}
+           <details><summary>Optional: MCP setup</summary>
+             <textarea readonly rows="3" aria-label="MCP setup line">${esc(code.setup)}</textarea>
+             <div class="op-actions"><button type="button" class="btn" data-copy="setup">Copy setup line</button></div></details>
+           <div class="op-actions"><button type="button" class="btn" data-op="new">New secret</button>${impromptu ? "" : ` <button type="button" class="btn danger" data-op="stop">Stop outside joins</button>`}</div>`;
+}
+
 // A top-layer popover stays clear of the roster's scrolling and works with a click, tap or keyboard.
 // 0.29.0: the join code of this chat, in a popover over the page (nothing in the flow moves)
-async function chatOutsidePanel(el, trigger) {
+async function chatOutsidePanel(el, trigger, preset = null) {
   const wasOpen = !!chats.outsidePanel;
   chats.outsidePanel?.close();
   if (wasOpen) return;
   const gid = chats.currentId;
+  const impromptu = !!chats.group?.impromptu;
   const panel = document.createElement("div");
   panel.className = "outside-panel";
   panel.setAttribute("popover", "auto");
@@ -2436,15 +2460,7 @@ async function chatOutsidePanel(el, trigger) {
     panel.style.top = `${Math.max(top + 8, Math.min(rect.bottom + 4, top + height - panel.offsetHeight - 8))}px`;
   };
   const draw = (code, error = "") => {
-    const row = (label, key, value) => `<div class="op-row"><span class="op-k">${label}</span><code>${esc(value)}</code><button type="button" class="btn quiet" data-copy="${key}" aria-label="Copy ${label}">Copy</button></div>`;
-    panel.innerHTML = `<div class="agent-menu-name">Outside agent</div>`
-      + (code
-        ? `${row("Chat ID", "chat_id", code.chat_id)}${row("Secret", "secret", code.secret)}
-           <div class="op-k">Paste into the other Claude session</div><textarea readonly rows="6" aria-label="Paste block">${esc(code.paste)}</textarea>
-           <div class="op-actions"><button type="button" class="btn" data-copy="paste">Copy paste block</button> <button type="button" class="btn" data-copy="setup">Copy setup line</button></div>
-           <div class="op-actions"><button type="button" class="btn" data-op="new">New secret</button> <button type="button" class="btn danger" data-op="stop">Stop outside joins</button></div>`
-        : `<p class="hint">No outside joins are open for this chat. Create a Chat ID and secret, then paste them into a Claude session on another machine.</p>
-           <div class="op-actions"><button type="button" class="btn primary" data-op="create">Create</button></div>`)
+    panel.innerHTML = `<div class="agent-menu-name">Outside agent</div>${chatOutsideBodyHtml(code, impromptu)}`
       + `<div class="form-error" role="alert">${esc(error)}</div>`;
     panel._code = code;
     if (panel.matches(":popover-open")) place();
@@ -2470,9 +2486,62 @@ async function chatOutsidePanel(el, trigger) {
   panel.showPopover();
   trigger.setAttribute("aria-expanded", "true");
   place();
-  try { draw((await api("GET", path)).code); }
+  try { draw(preset || (await api("GET", path)).code); }
   catch (ex) { draw(null, ex.message); }
   panel.querySelector("button")?.focus();
+}
+// 0.30.0: a chat without a folder. A popover with a title field; on success the chat opens with its Outside agent panel.
+function chatNewImpromptu(el, trigger) {
+  const wasOpen = !!chats.impromptuPanel;
+  chats.impromptuPanel?.close();
+  if (wasOpen) return;
+  const panel = document.createElement("div");
+  panel.className = "impromptu-panel";
+  panel.setAttribute("popover", "auto");
+  panel.setAttribute("role", "dialog");
+  panel.setAttribute("aria-label", "New impromptu chat");
+  panel.innerHTML = `<form><label class="op-k" for="chat-imp-title">Title</label>
+    <input type="text" id="chat-imp-title" maxlength="80" autocomplete="off" placeholder="What is this chat for?">
+    <div class="op-actions"><button type="submit" class="btn primary">Create</button></div>
+    <div class="form-error" role="alert"></div></form>`;
+  document.body.append(panel);
+  const close = () => {
+    if (chats.impromptuPanel?.panel !== panel) return;
+    chats.impromptuPanel = null;
+    window.removeEventListener("resize", close);
+    trigger.setAttribute("aria-expanded", "false");
+    panel.remove();
+  };
+  chats.impromptuPanel = { panel, close };
+  panel.addEventListener("toggle", (e) => { if (e.newState === "closed") close(); });
+  window.addEventListener("resize", close);
+  const form = panel.querySelector("form");
+  const err = panel.querySelector(".form-error");
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = form.querySelector("button[type=submit]");
+    btn.disabled = true;
+    try {
+      const r = await api("POST", "/chats/impromptu", { title: form.querySelector("input").value.trim() });
+      close();
+      await chatsLoadList(el);
+      const f = chats.folders.find((x) => x.id === r.group_id);
+      if (!f) return;
+      await chatOpen(el, chatKey(f));
+      const open = el.querySelector("#chat-outsidebtn");
+      if (open && chats.currentId === r.group_id) chatOutsidePanel(el, open, { chat_id: r.chat_id, secret: r.secret, paste: r.paste, setup: r.setup });
+    } catch (ex) { err.textContent = ex.message; btn.disabled = false; }
+  };
+  panel.onkeydown = (e) => { if (e.key === "Escape") { e.preventDefault(); close(); trigger.focus({ preventScroll: true }); } };
+  panel.showPopover();
+  trigger.setAttribute("aria-expanded", "true");
+  const rect = trigger.getBoundingClientRect();
+  const view = window.visualViewport;
+  const left = view?.offsetLeft || 0, top = view?.offsetTop || 0;
+  const width = view?.width || innerWidth, height = view?.height || innerHeight;
+  panel.style.left = `${Math.max(left + 8, Math.min(rect.left, left + width - panel.offsetWidth - 8))}px`;
+  panel.style.top = `${Math.max(top + 8, Math.min(rect.bottom + 4, top + height - panel.offsetHeight - 8))}px`;
+  panel.querySelector("input").focus({ preventScroll: true });
 }
 function chatAgentMenu(el, trigger) {
   const id = trigger.dataset.agentMenu;
@@ -2857,6 +2926,7 @@ async function chatOpenThread(el, key, keep = false, version = chats.openVersion
     <div class="chat-head thread-head"><button type="button" class="btn quiet back" id="chat-back" aria-label="All folders"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M10 3 5 8l5 5"/></svg></button>
       <div class="grow"><b id="chat-title"></b><span class="hint" id="chat-sub"></span><button type="button" class="chat-mini" id="chat-mini" aria-expanded="false" aria-controls="chat-roster" hidden></button></div>
       <div class="chat-head-note"><button type="button" class="btn quiet" id="chat-limitbtn" hidden title="How many messages each agent may post while this group is paused"></button>
+        <button type="button" class="btn quiet" id="chat-closebtn" hidden title="End this chat for everyone">Close chat</button>
         <button type="button" class="btn quiet" id="chat-outsidebtn" aria-haspopup="dialog" aria-expanded="false" hidden title="Let an agent from another machine join this chat">Outside agent…</button>
         <span class="hint chat-watch off" id="chat-watch" title="While you're watching, the group does not pause itself"><i aria-hidden="true"></i><span class="long">You're watching: no auto-pause</span><span class="short">Watching</span></span></div>
       <button type="button" class="btn" id="chat-pausebtn" hidden></button>
@@ -2899,6 +2969,14 @@ async function chatOpenThread(el, key, keep = false, version = chats.openVersion
   };
   pane.querySelector("#chat-back").onclick = () => { chatRosterToggle(el, false); chats.selected = null; el.classList.remove("thread"); chatsRenderList(el); chatPaneEmpty(el); };
   pane.querySelector("#chat-outsidebtn").onclick = (e) => chatOutsidePanel(el, e.currentTarget);
+  pane.querySelector("#chat-closebtn").onclick = async (e) => {
+    if (!confirm("Close this chat? Everyone is removed and the thread becomes read-only.")) return;
+    const btn = e.currentTarget;
+    btn.disabled = true;
+    try { await api("POST", `/chats/${encodeURIComponent(chats.currentId)}/close`); chats.outsidePanel?.close(); await chatTick(el); }
+    catch (ex) { toast(ex.message); }
+    finally { btn.disabled = false; }
+  };
   pane.querySelector("#chat-limitbtn").onclick = () => {
     const cur = chats.group || {};
     openForm({
@@ -2910,7 +2988,7 @@ async function chatOpenThread(el, key, keep = false, version = chats.openVersion
     });
   };
   const box = pane.querySelector("#chat-msgs");
-  const earlier = info.groups.slice(0, -1); // oldest first, above the current group
+  const earlier = g.impromptu ? [] : info.groups.slice(0, -1); // oldest first, above the current group; an impromptu chat has none
   box.innerHTML = earlier.map(chatEarlierHtml).join("") + (data.messages.map((m) => chatMessageHtml(m, g.state === "open")).join("") || `<div class="empty">No messages yet.</div>`);
   const replying = pane.querySelector("#chat-replying");
   const setReply = (id) => {
@@ -3267,10 +3345,11 @@ function chatHeader(el, g, f) {
   const lb = el.querySelector("#chat-limitbtn");
   lb.hidden = g.state !== "open";
   el.querySelector("#chat-outsidebtn").hidden = g.state !== "open";
+  el.querySelector("#chat-closebtn").hidden = !(g.impromptu && g.state === "open");
   lb.textContent = `While paused: ${g.paused_posts_effective ?? "?"} each${g.paused_posts == null ? "" : " (this chat)"}`;
-  el.querySelector("#chat-title").textContent = `${g.folder}`;
+  el.querySelector("#chat-title").textContent = chatTitleOf(g);
   // open: the members are listed under the thread (or as dots in the header on a phone); closed: when it closed
-  el.querySelector("#chat-sub").textContent = g.state === "open" ? g.host : `${g.host} · ${chatMembersText(g)}`;
+  el.querySelector("#chat-sub").textContent = g.state === "open" ? (g.impromptu ? "impromptu" : g.host) : `${g.impromptu ? "impromptu" : g.host} · ${chatMembersText(g)}`;
   const mini = el.querySelector("#chat-mini");
   const n = chatMembersShown(g).length;
   mini.hidden = g.state !== "open";
