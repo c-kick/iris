@@ -8,6 +8,7 @@ import time
 from datetime import timezone
 from typing import TYPE_CHECKING, Any
 
+from .config import SYSTEM_ID
 from .db import dumps, now_iso, utcnow
 from .mailbox_cleanup import MIB, CleanupMailbox, run_pass
 from .providers.email_inbound import mask_secret
@@ -23,7 +24,7 @@ def record_event(svc: NotifyService, etype: str, by: str, data: dict[str, Any]) 
     """An event that belongs to no notification: inserted directly, so it is not fanned out to webhooks."""
     with svc.db.tx() as c:
         c.execute("INSERT INTO events(type, notification_id, delivery_id, client_id, source, data_json, created_at)"
-                  " VALUES (?, NULL, NULL, ?, 'hnl-notify', ?, ?)", (etype, by, dumps(data), now_iso()))
+                  " VALUES (?, NULL, NULL, ?, ?, ?, ?)", (etype, by, SYSTEM_ID, dumps(data), now_iso()))
 
 
 async def run_mailbox_cleanup(svc: NotifyService, name: str, *, dry_run: bool, by: str,
@@ -77,7 +78,7 @@ def _alert(svc: NotifyService, provider: str, folder: str, f: dict[str, Any], ca
         message=(f"{f['removed_cap']} mails ({f['removed_cap_bytes'] / MIB:.1f} MiB) were removed from {folder} because "
                  f"it went over its {cap_mib} MiB cap. It now holds {f['after_bytes'] / MIB:.1f} MiB."),
         tags=["mailbox-cleanup"], idempotency_key=f"mailbox-cleanup:{provider}:{folder}:{day}",
-        source="hnl-notify/mailbox-cleanup")
+        source=f"{SYSTEM_ID}/mailbox-cleanup")
     base = svc.config.server.external_url or os.environ.get("NOTIFY_EXTERNAL_URL")
     if base:  # the alert opens the panel directly; it has no menu entry of its own
         req.url, req.url_title = f"{base.rstrip('/')}/admin#mailbox", "Open the reply mailbox"

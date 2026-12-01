@@ -26,7 +26,7 @@ def test_bh001_attempt_log_never_shows_decision_codes(server_factory):
     assert httpx.post(f"{live.url}/v1/registrations", json={"name": "newapp", "scopes": ["send"]}).status_code == 202
     n = wait_for(lambda: live.service.db.one(
         "SELECT n.id FROM notifications n JOIN deliveries d ON d.notification_id=n.id"
-        " JOIN attempts a ON a.delivery_id=d.id WHERE n.client_id='hnl-notify'"))
+        " JOIN attempts a ON a.delivery_id=d.id WHERE n.client_id='iris'"))
     text = live.client("admin").get(f"/v1/notifications/{n['id']}").text
     assert "/admin/decide/" in text
     m = re.search(r"[?&]k=(?!hidden)", text)

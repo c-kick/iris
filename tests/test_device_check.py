@@ -103,7 +103,7 @@ def _device(live, name="alex-phone"):
 
 
 def _alerts(live):
-    return live.service.db.query("SELECT * FROM notifications WHERE source='hnl-notify/device-check'")
+    return live.service.db.query("SELECT * FROM notifications WHERE source='iris/device-check'")
 
 
 def test_invalid_device_fails_delivery_flags_device_and_alerts_once(live, fake):

@@ -279,7 +279,7 @@ def test_notify_chat_file_saves_and_prints_the_path(chatlive, tmp_path, outside)
     p = run_file(e, work, "cf_1")
     assert p.returncode == 0 and p.stderr == "", p.stderr
     saved = p.stdout.strip()
-    d = e.home / ".cache" / "hnl-notify-chat" / "files"
+    d = e.home / ".cache" / "iris-chat" / "files"
     assert saved == str(d / "cf_1-_.._.ssh_authorized_keys") and open(saved, "rb").read() == b"data-1"  # no path escape
     assert oct(os.stat(saved).st_mode & 0o777) == "0o600" and oct(os.stat(d).st_mode & 0o777) == "0o700"
     assert e.token not in p.stdout + p.stderr

@@ -78,8 +78,8 @@ def test_c1_stored_password_is_not_carried_to_another_server(email_live):
 def test_c2_listings_never_show_decision_codes(server_factory):
     live = server_factory(external_url="http://notify.test")
     assert httpx.post(f"{live.url}/v1/registrations", json={"name": "newapp", "scopes": ["send"]}).status_code == 202
-    wait_for(lambda: live.service.db.one("SELECT 1 FROM notifications WHERE client_id='hnl-notify'"))
-    stored = live.service.db.one("SELECT url FROM notifications WHERE client_id='hnl-notify'")["url"]
+    wait_for(lambda: live.service.db.one("SELECT 1 FROM notifications WHERE client_id='iris'"))
+    stored = live.service.db.one("SELECT url FROM notifications WHERE client_id='iris'")["url"]
     assert "/admin/decide/" in stored and "k=hidden" not in stored  # the push itself carries the real code
     for text in (live.client("admin").get("/admin/api/activity").text,
                  live.client("admin").get("/admin/api/timeline").text,
@@ -136,8 +136,9 @@ def test_b6_registration_refuses_a_name_with_history(live):
     assert r.status_code == 409
 
 
-def test_b9_reserved_names_are_refused(live):
-    r = httpx.post(f"{live.url}/v1/registrations", json={"name": "hnl-notify", "scopes": ["send"]})
+@pytest.mark.parametrize("name", ["iris", "hnl-notify", "admin-ui"])
+def test_b9_reserved_names_are_refused(live, name):
+    r = httpx.post(f"{live.url}/v1/registrations", json={"name": name, "scopes": ["send"]})
     assert r.status_code == 422
 
 

@@ -13,8 +13,8 @@ Two loops in one process:
     `codex queue --thread <session_id> --message <text>`, to Claude by writing one JSON line to the session's
     inbox socket <sock-dir>/<pid>.sock. Only a successful delivery is confirmed; a failure is logged and the
     server returns the wake to pending after 120 s.
-URL: --url, else NOTIFY_URL, else ~/.config/hnl-notify/url. Token: --token-file, else
-~/.config/hnl-notify/chat-token. Logs plain lines to stderr; never the token or the message text.
+URL: --url, else NOTIFY_URL, else ~/.config/iris/url (before 0.31.0: ~/.config/hnl-notify/). Token: --token-file, else
+~/.config/iris/chat-token. Logs plain lines to stderr; never the token or the message text.
 Errors never stop the relay (back-off 5 s up to 60 s); SIGTERM / SIGINT shut it down cleanly. A configuration
 error (no token or URL) exits with 78 (EX_CONFIG), which the systemd unit does not restart.
 """
@@ -491,21 +491,27 @@ def codex_loaded_threads(pid: int, deadline: float | None = None) -> set[str] | 
     return None if ids is None else {hashlib.sha256(t.encode()).hexdigest() for t in ids}
 
 
+def config_file(name: str) -> Path:
+    """~/.config/iris/<name>; a host set up before 0.31.0 may still have it in ~/.config/hnl-notify/."""
+    new = Path.home() / ".config" / "iris" / name
+    old = Path.home() / ".config" / "hnl-notify" / name
+    return old if not new.exists() and old.exists() else new
+
+
 def settings(url: str | None, token_file: str | None) -> tuple[str, str]:
-    cfg = Path.home() / ".config" / "hnl-notify"
     base = url or os.environ.get("NOTIFY_URL") or ""
     if not base:
         try:
-            base = (cfg / "url").read_text().strip()
+            base = config_file("url").read_text().strip()
         except (OSError, UnicodeError):
             pass
-    tf = Path(token_file) if token_file else cfg / "chat-token"
+    tf = Path(token_file) if token_file else config_file("chat-token")
     try:
         token = tf.read_text().strip()
     except (OSError, UnicodeError) as e:
         raise Fatal(f"cannot read token file {str(tf)!r}: {type(e).__name__}") from None
     if not base:
-        raise Fatal("no service URL: pass --url, set NOTIFY_URL or write ~/.config/hnl-notify/url")
+        raise Fatal("no service URL: pass --url, set NOTIFY_URL or write ~/.config/iris/url")
     if not token:
         raise Fatal("the chat token file is empty")
     return base.rstrip("/"), token
@@ -737,8 +743,8 @@ def check_claude_version() -> None:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="chat-relay", description="Deliver agent group chat wakes; report liveness.")
-    ap.add_argument("--url", help="service base URL (default: NOTIFY_URL or ~/.config/hnl-notify/url)")
-    ap.add_argument("--token-file", help="chat token file (default: ~/.config/hnl-notify/chat-token)")
+    ap.add_argument("--url", help="service base URL (default: NOTIFY_URL or ~/.config/iris/url)")
+    ap.add_argument("--token-file", help="chat token file (default: ~/.config/iris/chat-token)")
     ap.add_argument("--codex", default="codex", help="codex executable (default: codex on PATH)")
     ap.add_argument("--sock-dir", default=f"/run/user/{os.getuid()}/cc-socks",
                     help="directory of the Claude inbox sockets (default: /run/user/<uid>/cc-socks)")

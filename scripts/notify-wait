@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Wait for a reply to an Iris (formerly hnl-notify) notification and print it.
+"""Wait for a reply to an Iris notification and print it.
 
   notify-wait REPLY_HANDLE|NOTIFICATION_ID [--handle-file FILE] [--timeout 60m] [--save-dir DIR] [--url URL] [--json]
 
@@ -13,7 +13,7 @@ with a "Late reply (received ...) to: <title>" line first. Attachments the servi
 "<name>: not available any more".
 
 Long-polls POST /v1/notifications/{id}/replies/claim (at least once, also with --timeout 0) with a waiter id
-derived from the reply handle and the last reply printed on this host (kept in ~/.cache/hnl-notify-wait), so a
+derived from the reply handle and the last reply printed on this host (kept in ~/.cache/iris-wait), so a
 retry after a lost response, or a new run after one that was killed before printing, gets the same reply. Exit codes: 0 reply printed (even if its attachments could not be saved), 1 error (also: the notification was
 cancelled, missed or never sent, so no reply can come), 2 no reply before --timeout.
 Base URL: --url, else NOTIFY_URL, else the url of the iris (or, from before the rename, hnl-notify) MCP entry in
@@ -199,7 +199,14 @@ def state_file(handle: str | None) -> Path | None:
     only a reply id). None without a handle or when the cache folder cannot be used."""
     if not handle:
         return None
-    d = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "hnl-notify-wait"
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    d, old = cache / "iris-wait", cache / "hnl-notify-wait"  # the folder's name before 0.31.0: moved over once
+    if not d.exists() and old.is_dir():
+        try:
+            old.rename(d)
+        except OSError:
+            if not d.exists():
+                d = old
     try:
         d.mkdir(mode=0o700, parents=True, exist_ok=True)
     except OSError:

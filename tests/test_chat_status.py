@@ -132,7 +132,7 @@ def test_notify_chat_state_end_to_end(chatlive, tmp_path):  # noqa: F811
     first = db.scalar("SELECT active_at FROM chat_members")
     run_state(e, "active", "claude", h, XDG_RUNTIME_DIR=str(run_dir))  # within 30 s: not sent
     assert db.scalar("SELECT active_at FROM chat_members") == first
-    assert any(p.name.startswith("active-") for p in (run_dir / "hnl-notify").iterdir())
+    assert any(p.name.startswith("active-") for p in (run_dir / "iris").iterdir())
     e.url = "http://127.0.0.1:9"
     p = run_state(e, "free", "claude", h, XDG_RUNTIME_DIR=str(run_dir))
     assert p.returncode == 0 and "notify-chat" in p.stderr  # unreachable: one line, never a broken session

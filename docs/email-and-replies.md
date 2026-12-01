@@ -122,7 +122,7 @@ Attachments: /tmp/notify-reply-x1y2/screenshot.png
 ```
 
 It reads the service address and token from `NOTIFY_URL` / `NOTIFY_TOKEN`, or from
-the `iris` MCP entry in `~/.claude.json` (else the `hnl-notify` entry from before the rename; within the
+the `iris` MCP entry in `~/.claude.json` (else the entry under its pre-rename name; within the
 global scope, then each project, `iris` wins and the entry is used whole, never mixed with another); `--token-file PATH` reads it from a file instead
 (for agents without that entry, e.g. Codex). The token is never printed.
 The handle comes from a positional argument containing `:`, else `--handle-file`, else
@@ -138,7 +138,7 @@ Exit codes: **0** reply printed, **1** error (credentials, unknown notification,
 bad response), **2** no reply before `--timeout` (replies are kept; run it again later to
 collect them). It always asks at least once, also with `--timeout 0`. A run stopped after the service handed it a
 reply gives that reply to the next run with the same handle (notify-wait keeps the id of the last reply it printed in
-`~/.cache/hnl-notify-wait`). Run it again, or send a follow-up with `in_reply_to` and `reply_handle`,
+`~/.cache/iris-wait`). Run it again, or send a follow-up with `in_reply_to` and `reply_handle`,
 to continue. `GET /v1/notifications/{id}/replies`
 and the MCP tool `get_replies` list the replies of a thread; agents see a
 reply's subject, text and attachments only once it has been collected. A reply to an older mail of a thread reaches the

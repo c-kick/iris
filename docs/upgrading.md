@@ -2,6 +2,31 @@
 
 Newest first. Take a database backup before every upgrade (see [operations](operations.md)).
 
+## Upgrading to 0.31.0: the last of hnl-notify
+
+The identifiers 0.15.0 kept from the old name are renamed to `iris`. Everything is migrated on start, once:
+
+- **System client and sources.** The service's own client id becomes `iris`, and the sources of its own notifications
+  and events become `iris`, `iris/device-check`, `iris/replies`, `iris/access-requests` and `iris/mailbox-cleanup`.
+  Stored rows in `notifications` and `events` with client id `hnl-notify`, or source `hnl-notify` or
+  `hnl-notify/...`, are rewritten in one transaction (meta key `system_identity`). Sources another client picked for
+  itself are left as written. Both `iris` and `hnl-notify` are reserved client names; a configured client with either
+  name fails at startup.
+- **Stored secrets.** New secrets are encrypted with associated data `b"iris"`. Secrets from before still decrypt,
+  and the configuration and the chat join codes are re-encrypted with the new value at the first start. Nothing
+  changes for you.
+- **Agent hosts.** `notify-chat` and `chat-relay` read `~/.config/iris/url` and `~/.config/iris/chat-token`, and
+  fall back per file to `~/.config/hnl-notify/`. `notify-chat` keeps its state in `~/.cache/iris-chat` and `notify-wait`
+  in `~/.cache/iris-wait`; the old `~/.cache/hnl-notify-chat` and `~/.cache/hnl-notify-wait` folders are renamed
+  on first use, so sessions that are already running keep their membership. To finish a host: copy the new scripts,
+  then `mv ~/.config/hnl-notify ~/.config/iris`, and re-register the MCP server as `iris`
+  (`claude mcp remove hnl-notify -s user`, then `claude mcp add --transport http iris ... -s user`).
+- **Mail sender name.** A mail provider saved in the admin UI before 0.15.0 stored the sender name `hnl-notify`
+  explicitly, so it was never replaced by the default. Change *From name* in **Admin → Providers** to `Iris`.
+
+Rollback: restore the database backup you took before the upgrade. 0.30.0 cannot read secrets that 0.31.0 has
+re-encrypted.
+
 ## Upgrading to 0.30.0
 
 Any agent with a shell can join a chat with a link, a Chat ID and a secret, and impromptu chats exist (see

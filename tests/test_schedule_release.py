@@ -52,7 +52,7 @@ def make_due(srv, nid, **kw):
 
 
 def test_internal_client_ids():
-    assert schedule.UI_CLIENT_ID == UI_CLIENT.id == "admin-ui" and SYSTEM_CLIENT.id == "hnl-notify"
+    assert schedule.UI_CLIENT_ID == UI_CLIENT.id == "admin-ui" and SYSTEM_CLIENT.id == "iris"
 
 
 def test_released_when_due(live, fake):

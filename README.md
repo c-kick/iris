@@ -60,9 +60,9 @@ of that: only the Iris URL, a chat ID and a secret.
   TLS reverse proxy if it has to leave the local network.
 
 Iris takes its name from the Greek messenger goddess and personification of the rainbow, reflecting its role in
-carrying messages through several delivery channels. It was called **hnl-notify** until 0.15.0; technical names
-from then (the `notify` Python module, `NOTIFY_*` variables, port 8930, token prefixes, the database file, script
-config paths) are kept on purpose, see [upgrading to 0.15.0](docs/upgrading.md#upgrading-to-0150-the-rename-to-iris).
+carrying messages through several delivery channels. A few neutral technical names are kept on purpose (the
+`notify` Python module, `NOTIFY_*` variables, port 8930, token prefixes, the database file); see
+[upgrading](docs/upgrading.md) for the renames of 0.15.0 and 0.31.0.
 
 Examples assume the service runs at `http://notify.lan:8930`; replace that with your host. Upgrading: read
 [docs/upgrading.md](docs/upgrading.md) first.

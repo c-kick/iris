@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 
 from . import attachments, schedule
 from .attachments import PreparedAttachment
-from .config import NotifyConfig
+from .config import SYSTEM_ID, NotifyConfig
 from .handles import new_handle
 from .db import Database, dumps, in_seconds, iso, loads, new_id, now_iso, parse_iso, utcnow
 from .models import (ACKNOWLEDGED, ACTIVE_STATES, CANCELLED, DELIVERED, DISPATCHED, EXPIRED,
@@ -80,7 +80,7 @@ class Client:
         return self.admin or scope in self.scopes
 
 
-SYSTEM_CLIENT = Client("hnl-notify", frozenset({Scope.admin}))  # the service's own notifications
+SYSTEM_CLIENT = Client(SYSTEM_ID, frozenset({Scope.admin}))  # the service's own notifications
 
 
 class EventBus:
@@ -260,7 +260,7 @@ class NotifyService:
     def _shown_message(n: sqlite3.Row, viewer: Client | None) -> str:
         """A chat history request names the agent's reason, which only the signed-in admin page shows."""
         key = n["idempotency_key"] or ""
-        if n["client_id"] == "hnl-notify" and not (viewer is not None and viewer.via_session):
+        if n["client_id"] == SYSTEM_ID and not (viewer is not None and viewer.via_session):
             if key.startswith("chat-history:"):
                 return "Group chat history request (details in the signed-in admin page)"
             if key.startswith("chat-join:"):  # the label, model and address an outside agent gave

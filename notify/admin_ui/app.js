@@ -1753,7 +1753,7 @@ function mailboxPanel(p) {
     : would.n ? (st.last_run && p.settings.enabled ? "The daily cleanup deletes them, or clean up now." : "Clean up now to delete them.")
     : "Mail is deleted once it passes them.";
   const last = st.last_run
-    ? `Last cleanup ${esc(when(st.last_run))}${st.last_by && st.last_by !== "hnl-notify" ? `, started from ${esc(st.last_by)}` : ", automatic"}: ${st.last_error ? `<span class="problem">${esc(st.last_error)}</span>` : esc(mailboxResultText(st.last_result))}`
+    ? `Last cleanup ${esc(when(st.last_run))}${st.last_by && st.last_by !== "iris" ? `, started from ${esc(st.last_by)}` : ", automatic"}: ${st.last_error ? `<span class="problem">${esc(st.last_error)}</span>` : esc(mailboxResultText(st.last_result))}`
     : "No cleanup has run since the service started.";
   const fields = mailboxFields(p.name, p.settings);
   const [enabled, , , , , targets] = fields;

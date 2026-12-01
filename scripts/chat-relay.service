@@ -2,7 +2,7 @@
 # Adapt ExecStart to where the repo checkout lives, then:
 #   cp chat-relay.service ~/.config/systemd/user/ && systemctl --user daemon-reload
 #   systemctl --user enable --now chat-relay
-# The service URL comes from ~/.config/hnl-notify/url and the token from ~/.config/hnl-notify/chat-token
+# The service URL comes from ~/.config/iris/url and the token from ~/.config/iris/chat-token
 # (no secrets belong in this file; the paths keep their name from before the rename to Iris). `codex` and `claude` must be on the unit's PATH.
 [Unit]
 Description=Iris agent group chat relay

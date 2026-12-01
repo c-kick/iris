@@ -30,8 +30,8 @@ sys.exit(1 if os.path.exists({fail!r}) else 0)
 class Env:
     def __init__(self, tmp_path, srv):
         self.home = tmp_path / "home"
-        (self.home / ".config" / "hnl-notify").mkdir(parents=True)
-        (self.home / ".config" / "hnl-notify" / "chat-token").write_text(CHAT_TOKENS["hosta"] + "\n")
+        (self.home / ".config" / "iris").mkdir(parents=True)
+        (self.home / ".config" / "iris" / "chat-token").write_text(CHAT_TOKENS["hosta"] + "\n")
         self.srv = srv
         self.bin = tmp_path / "bin"
         self.bin.mkdir()

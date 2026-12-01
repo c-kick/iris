@@ -164,7 +164,7 @@ def test_message_reaching_cap_is_stored_but_its_wakes_are_skipped(tmp_path):
     assert wakes(s, r3["message_id"]) == {b["member_id"]: ("skipped", "paused")}
     assert "paused" in s.db.scalar("SELECT text FROM chat_messages WHERE author='system' AND text LIKE 'paused%'")
     rows = s.db.query("SELECT * FROM notifications")
-    assert len(rows) == 1 and rows[0]["source"] == "hnl-notify" and "group-chat" in rows[0]["tags_json"]
+    assert len(rows) == 1 and rows[0]["source"] == "iris" and "group-chat" in rows[0]["tags_json"]
     assert s.db.scalar("SELECT COUNT(*) FROM events WHERE type='group.paused'") == 1
     r4 = s.chat.post(b["member_handle"], "4")  # stored, skipped, no second push
     assert r4["paused"] and r4["woken"] == [] and len(s.db.query("SELECT * FROM notifications")) == 1

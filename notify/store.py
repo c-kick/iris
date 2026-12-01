@@ -18,6 +18,7 @@ import secrets
 from pathlib import Path
 from typing import Any
 
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from .config import ConfigError, NotifyConfig, load_config
@@ -46,15 +47,25 @@ class MasterKey:
             log.warning("generated new master key", extra={"path": str(self.path)})
         self._aead = AESGCM(raw)
 
-    # AAD b"hnl-notify" is a format identifier of the stored secrets, not branding: it stays after the rename to
-    # Iris (changing it would make every stored secret undecryptable without a designed migration).
+    # The associated data marks the format of the stored secrets. Secrets written before 0.31.0 carry the old one;
+    # they still decrypt, and ConfigStore.reencrypt_legacy rewrites them with the current one once at start-up.
+    AAD = b"iris"
+    LEGACY_AAD = b"hnl-notify"
+
     def encrypt(self, plaintext: str) -> str:
         nonce = secrets.token_bytes(12)
-        return base64.b64encode(nonce + self._aead.encrypt(nonce, plaintext.encode(), b"hnl-notify")).decode()
+        return base64.b64encode(nonce + self._aead.encrypt(nonce, plaintext.encode(), self.AAD)).decode()
 
     def decrypt(self, token: str) -> str:
+        return self.decrypt_checked(token)[0]
+
+    def decrypt_checked(self, token: str) -> tuple[str, bool]:
+        """(plaintext, legacy): legacy is True for a secret written with the pre-0.31.0 associated data."""
         raw = base64.b64decode(token)
-        return self._aead.decrypt(raw[:12], raw[12:], b"hnl-notify").decode()
+        try:
+            return self._aead.decrypt(raw[:12], raw[12:], self.AAD).decode(), False
+        except InvalidTag:
+            return self._aead.decrypt(raw[:12], raw[12:], self.LEGACY_AAD).decode(), True
 
 
 def secret_paths(cfg: dict[str, Any]) -> list[tuple[str, ...]]:
@@ -104,11 +115,18 @@ class ConfigStore:
         row = self.db.one("SELECT value FROM settings WHERE key='config'")
         if row is not None:
             data = loads(row["value"], {})
+            legacy = False
             for path in secret_paths(data):
                 v = _get(data, path)
                 if isinstance(v, dict) and ENC in v:
-                    _set(data, path, self.key.decrypt(v[ENC]))
-            return NotifyConfig.model_validate(data)
+                    plain, old = self.key.decrypt_checked(v[ENC])
+                    legacy |= old
+                    _set(data, path, plain)
+            cfg = NotifyConfig.model_validate(data)
+            if legacy:  # written before 0.31.0: store it again with the current associated data
+                self.save(cfg)
+                log.warning("re-encrypted stored configuration secrets with the current format")
+            return cfg
         if seed is None and seed_path and Path(seed_path).exists():
             seed = load_config(seed_path)
             log.info("imported seed configuration", extra={"path": seed_path, "missing_env": seed.missing_env})
@@ -126,6 +144,23 @@ class ConfigStore:
             c.execute("INSERT INTO settings(key, value, updated_at) VALUES ('config', ?, ?)"
                       " ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
                       (dumps(data), now_iso()))
+
+    def reencrypt_legacy(self) -> int:
+        """Rewrite secrets outside the configuration (chat join codes) that still carry the pre-0.31.0 associated
+        data. The configuration itself is rewritten by load. Returns how many were rewritten; idempotent."""
+        n = 0
+        with self.db.tx() as c:
+            if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chat_join_codes'").fetchone():
+                return 0
+            for r in c.execute("SELECT group_id, secret_enc FROM chat_join_codes").fetchall():
+                plain, old = self.key.decrypt_checked(r["secret_enc"])
+                if old:
+                    c.execute("UPDATE chat_join_codes SET secret_enc=? WHERE group_id=?",
+                              (self.key.encrypt(plain), r["group_id"]))
+                    n += 1
+        if n:
+            log.warning("re-encrypted stored chat join codes with the current format", extra={"count": n})
+        return n
 
     @staticmethod
     def masked(cfg: NotifyConfig) -> dict[str, Any]:

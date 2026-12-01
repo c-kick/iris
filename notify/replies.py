@@ -13,6 +13,7 @@ from datetime import timedelta
 from email.message import EmailMessage
 from typing import TYPE_CHECKING, Any, Literal
 
+from .config import SYSTEM_ID
 from . import replyparse
 from .handles import handle_matches
 from .db import dumps, iso, loads, new_id, parse_iso, utcnow
@@ -341,7 +342,7 @@ class Replies:
                 f" later. Received {received}.")
         req = NotificationIn(
             targets=[f"device:{d['device']}"], kinds=["email"], in_reply_to=r["notification_id"],
-            title=f"Re: {n['title'][:990]}" if n["title"] else None, source="hnl-notify/replies",
+            title=f"Re: {n['title'][:990]}" if n["title"] else None, source=f"{SYSTEM_ID}/replies",
             message=text,
             tags=["reply-autoreply"], data={"reply_id": r["id"]})
         req._auto_submitted = True

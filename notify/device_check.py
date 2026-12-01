@@ -9,6 +9,7 @@ import logging
 import os
 from typing import TYPE_CHECKING
 
+from .config import SYSTEM_ID
 from .cleanup_service import record_event
 from .db import now_iso
 from .providers.base import AddressCheck
@@ -36,7 +37,7 @@ def record_check(svc: NotifyService, device: str, check: AddressCheck) -> None:
             cleared = c.execute("DELETE FROM meta WHERE key=?", (_flag(device),)).rowcount
         if cleared:
             log.info("device valid again", extra={"device": device})
-            record_event(svc, "device.valid", "hnl-notify", {"device": device})
+            record_event(svc, "device.valid", SYSTEM_ID, {"device": device})
         return
     with svc.db.tx() as c:
         new = c.execute("INSERT OR IGNORE INTO meta(key, value) VALUES (?, ?)",
@@ -44,7 +45,7 @@ def record_check(svc: NotifyService, device: str, check: AddressCheck) -> None:
     if not new:
         return  # already flagged and announced
     log.warning("device invalid", extra={"device": device, "problem": check.problem})
-    record_event(svc, "device.invalid", "hnl-notify", {"device": device, "problem": check.problem})
+    record_event(svc, "device.invalid", SYSTEM_ID, {"device": device, "problem": check.problem})
     _alert(svc, device, check.problem or "the provider rejects it")
 
 
@@ -59,7 +60,7 @@ def _alert(svc: NotifyService, device: str, problem: str) -> None:
         targets=targets, title=f"Device {device} no longer works", severity=Severity.normal,
         message=(f"{problem}. Pushes to {device} fail until this is fixed: re-add the device at the provider, "
                  "correct its name in Iris, or disable it."),
-        tags=["device-check"], source="hnl-notify/device-check")
+        tags=["device-check"], source=f"{SYSTEM_ID}/device-check")
     base = svc.config.server.external_url or os.environ.get("NOTIFY_EXTERNAL_URL")
     if base:
         req.url, req.url_title = f"{base.rstrip('/')}/admin#devices", "Open the devices"

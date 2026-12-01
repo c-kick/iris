@@ -1,4 +1,5 @@
-"""The product is called Iris (formerly hnl-notify): visible names say Iris, technical identifiers stay."""
+"""The product is called Iris: visible names and the service's own identifiers say Iris; a few neutral technical
+names (module `notify`, NOTIFY_* variables, the `notify` service key) stay."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -45,15 +46,15 @@ def test_decision_page_title_says_iris(live):
 
 def test_email_sender_default_is_iris_but_configured_names_stay():
     assert prov().from_name == "Iris"
-    assert prov(from_name="hnl-notify").from_name == "hnl-notify"  # an explicitly configured name is kept
+    assert prov(from_name="Home").from_name == "Home"  # an explicitly configured name is kept
     assert prov(from_name="").from_name == ""
 
 
-def test_technical_identifiers_are_kept():
-    assert SYSTEM_CLIENT.id == "hnl-notify"  # persisted attribution of the service's own notifications
-    assert RESERVED_CLIENT_NAMES == {"admin-ui", "hnl-notify"}
-    code = [ln for ln in (ROOT / "notify/store.py").read_text().splitlines() if not ln.lstrip().startswith("#")]
-    assert sum(ln.count('b"hnl-notify"') for ln in code) == 2  # encryption AAD: a format identifier, never changed
+def test_service_identity_is_iris():
+    assert SYSTEM_CLIENT.id == "iris"  # attribution of the service's own notifications (old rows are migrated)
+    assert RESERVED_CLIENT_NAMES == {"admin-ui", "iris", "hnl-notify"}  # the old id stays reserved
+    from notify.store import MasterKey
+    assert MasterKey.AAD == b"iris" and MasterKey.LEGACY_AAD == b"hnl-notify"  # old secrets still decrypt
     compose = (ROOT / "compose.yaml").read_text()
     assert "container_name: iris" in compose and "image: iris:" in compose
     # no project name in the tracked file: a worktree or second clone must never become the production project

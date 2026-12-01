@@ -28,7 +28,7 @@ def test_unquoted_numeric_hash_is_explained(tmp_path):
         load_config(p, env={})
 
 
-@pytest.mark.parametrize("name", ["admin-ui", "hnl-notify"])
+@pytest.mark.parametrize("name", ["admin-ui", "iris", "hnl-notify"])
 def test_reserved_client_names(tmp_path, name):
     p = tmp_path / "n.yaml"
     p.write_text(f"clients:\n  {name}:\n    token_sha256: \"{'a' * 64}\"\n    scopes: [send]\n")

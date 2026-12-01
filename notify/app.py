@@ -70,6 +70,7 @@ def create_app(config: NotifyConfig | None = None, db_path: str | None = None, k
         log.warning("removed the callback secret from stored attempt rows")
     store = ConfigStore(db, MasterKey(key_path or os.environ.get("NOTIFY_KEY_FILE", "/secrets/master.key")))
     config = store.load(seed=config, seed_path=os.environ.get("NOTIFY_CONFIG", "/config/notify.yaml"))
+    store.reencrypt_legacy()  # secrets from before 0.31.0 (load already did the configuration)
     holder: dict[str, Any] = {}
     mcp = build_mcp(lambda: holder["service"])
     join_mcp = build_join_mcp(lambda: holder["service"])  # outside agents, no bearer: its own guard

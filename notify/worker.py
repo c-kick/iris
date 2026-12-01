@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 
+from .config import SYSTEM_ID
 from . import __version__
 from .core import Client, Conflict, NotifyService
 from .db import dumps, now_iso
@@ -265,7 +266,7 @@ class Workers:
                 if now < next_at.setdefault(name, now + self.cleanup_start_delay):
                     continue
                 try:
-                    await svc.run_mailbox_cleanup(name, dry_run=False, by="hnl-notify", deadline_seconds=None)
+                    await svc.run_mailbox_cleanup(name, dry_run=False, by=SYSTEM_ID, deadline_seconds=None)
                     failed = bool(svc.cleanup_status.get(name, {}).get("last_error"))
                 except Exception as e:  # a bug must not turn into a retry on every pass
                     failed = True

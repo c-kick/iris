@@ -1,7 +1,7 @@
 # Iris — architecture
 
-Iris was called hnl-notify until 0.15.0. Identifiers from then (module `notify`, the system client id
-`hnl-notify`, event sources such as `hnl-notify/device-check`, the encryption associated data) are kept on purpose.
+The service's own client id and the source of its own notifications and events is `iris` (`iris/device-check`,
+`iris/replies`, ...). Identifiers from before the rename are migrated on start; see [upgrading](upgrading.md) (0.31.0).
 
 Unified notification service for the LAN. Senders state *intent* (what, how
 urgent, for whom). Iris owns routing, delivery, persistence, retries,
@@ -474,7 +474,7 @@ tokens of at most 100 characters; anything else, and `text/html` and
 endpoint with one waiter id per run, prints the reply and saves attachments.
 
 - Base URL and token: `--url` / `NOTIFY_URL`, `--token-file` / `NOTIFY_TOKEN`, else the
-  `iris` MCP entry (else the `hnl-notify` one from before the rename) in `~/.claude.json`. The token is never printed.
+  `iris` MCP entry (else the entry under its pre-rename name) in `~/.claude.json`. The token is never printed.
 - Attachment URLs from the service must be relative paths on the service; the
   token is only ever sent to the configured base URL and redirects are not followed.
 - Filenames are reduced to a base name, control characters, separators and a
@@ -592,7 +592,7 @@ Event types: `notification.created`, `notification.status_changed`,
 `group.folder_enabled`, `group.folder_disabled`. The `group.*` events belong to no notification. Agent tokens see only events whose
 `client_id` is their own: that is the case for `group.opened`, `group.member_joined` and the `group.member_left` /
 `group.closed` caused by that client's join replacing an earlier membership; `group.message`, `group.paused`,
-`group.unpaused` and the other `member_left` / `closed` events carry `hnl-notify` and are visible to admins only.
+`group.unpaused` and the other `member_left` / `closed` events carry `iris` and are visible to admins only.
 They are not fanned out to webhooks. A scheduled notification emits `notification.scheduled` at submit and `notification.created`
 at release; `*` and `notification.*` subscribers receive the new types.
 

@@ -13,8 +13,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from .models import KIND_OPT_IN_DEFAULT, Scope, Severity
 
 _ENV_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+# the service's own client id, also the source of its own notifications and events. LEGACY_SYSTEM_ID is the id from
+# before 0.31.0: Database migrates stored rows from it once, and it stays reserved so nobody can take it over.
+SYSTEM_ID = "iris"
+LEGACY_SYSTEM_ID = "hnl-notify"
 # client names the service uses for itself; a configured client must not impersonate them
-RESERVED_CLIENT_NAMES = frozenset({"admin-ui", "hnl-notify"})
+RESERVED_CLIENT_NAMES = frozenset({"admin-ui", SYSTEM_ID, LEGACY_SYSTEM_ID})
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_.-]{0,63}$")
 TARGET_KINDS = ("user", "device", "group", "channel")
 

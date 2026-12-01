@@ -19,6 +19,7 @@ import unicodedata
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from .config import SYSTEM_ID
 from . import chat_external, chat_files, chat_names
 from .auth import hash_token
 from .core import SYSTEM_CLIENT, Client, Conflict, Forbidden, Invalid, NotFound, TooMany, external_base
@@ -524,7 +525,7 @@ class Chat:
     def _event(c: sqlite3.Connection, etype: str, by: str, data: dict[str, Any]) -> None:
         """Like cleanup_service.record_event, but inside the caller's transaction."""
         c.execute("INSERT INTO events(type, notification_id, delivery_id, client_id, source, data_json, created_at)"
-                  " VALUES (?, NULL, NULL, ?, 'hnl-notify', ?, ?)", (etype, by, dumps(data), now_iso()))
+                  " VALUES (?, NULL, NULL, ?, ?, ?, ?)", (etype, by, SYSTEM_ID, dumps(data), now_iso()))
 
     def _members(self, c: sqlite3.Connection, group_id: str) -> list[dict[str, Any]]:
         rows = c.execute("SELECT * FROM chat_members WHERE group_id=? AND left_at IS NULL ORDER BY joined_at, rowid",
@@ -700,7 +701,7 @@ class Chat:
                 c.execute("UPDATE chat_groups SET alert_kind=CASE WHEN alert_at IS NULL THEN ?"
                           " WHEN COALESCE(alert_kind, 'push')=? THEN ? ELSE 'both' END, alert_at=? WHERE id=?",
                           (kind, kind, kind, iso(self.now()), member["group_id"]))
-            self._event(c, "group.notification", "hnl-notify",
+            self._event(c, "group.notification", SYSTEM_ID,
                         {"group_id": member["group_id"], "message_id": mid, "member_id": member["id"],
                          "scheduled": bool(send_at)})
         self.svc._after_commit()
@@ -1377,7 +1378,7 @@ class Chat:
                                (host, kind, pid, pid_start, session_id, client.id)):
             self.remove_presence(r["id"])
 
-    def remove_member(self, member_id: str, reason: str, by: str = "hnl-notify", keep_open: bool = False) -> bool:
+    def remove_member(self, member_id: str, reason: str, by: str = SYSTEM_ID, keep_open: bool = False) -> bool:
         """Mark a member left (skipping its pending and claimed wakes); close the group when it was the last one.
         Returns False when the member had already left."""
         now = iso(self.now())
@@ -1440,7 +1441,7 @@ class Chat:
         return c.execute("SELECT 1 FROM chat_groups WHERE id=? AND host=?",
                          (group_id, chat_external.IMPROMPTU_HOST)).fetchone() is not None
 
-    def _close_empty_group(self, c: sqlite3.Connection, group_id: str, now: str, by: str = "hnl-notify") -> bool:
+    def _close_empty_group(self, c: sqlite3.Connection, group_id: str, now: str, by: str = SYSTEM_ID) -> bool:
         """Close a deferred group only if no member or unexpired draft lease remains."""
         if self._impromptu(c, group_id):
             return False
@@ -1851,7 +1852,7 @@ class Chat:
                 if paused:  # the held messages go out first, then the owner's (wakes are claimed in rowid order)
                     self._repend_held(c, g)
                     self._add_message(c, group_id, "system", None, "resumed by the owner's message")
-                    self._event(c, "group.unpaused", "hnl-notify", {"group_id": group_id})
+                    self._event(c, "group.unpaused", SYSTEM_ID, {"group_id": group_id})
                 paused, streak = False, 0
             elif not paused and not watching:
                 streak += 1
@@ -1879,7 +1880,7 @@ class Chat:
                 c.execute("UPDATE chat_messages SET claimed_by_member_id=?, claimed_at=? WHERE id=?",
                           (named[0][0], now, msg_id))
                 self._add_message(c, group_id, "system", None, f"{msg_id} is for {named[0][1]}")
-            self._event(c, "group.message", "hnl-notify",
+            self._event(c, "group.message", SYSTEM_ID,
                         {"group_id": group_id, "message_id": msg_id, "author": author, "member_id": member_id,
                          "kind": kind})
             newly_paused = not owner and not paused and not watching and streak >= g["cap"]
@@ -1902,7 +1903,7 @@ class Chat:
                 paused = True
                 self._add_message(c, group_id, "system", None,
                                   f"paused after {streak} agent messages; waiting for the owner")
-                self._event(c, "group.paused", "hnl-notify", {"group_id": group_id, "streak": streak})
+                self._event(c, "group.paused", SYSTEM_ID, {"group_id": group_id, "streak": streak})
                 pause_note = (g["host"], g["folder"], streak, msg_id)
                 c.execute("UPDATE chat_groups SET paused_at=(SELECT created_at FROM chat_messages WHERE id=?)"
                           " WHERE id=?", (msg_id, group_id))
@@ -1993,7 +1994,7 @@ class Chat:
                 return
             mid = self._add_message(c, group_id, "system", None, "paused by the owner")
             c.execute("UPDATE chat_groups SET checkpoint_ask=NULL WHERE id=?", (group_id,))  # none asked at this pause
-            self._event(c, "group.paused", "hnl-notify", {"group_id": group_id, "by": "owner"})
+            self._event(c, "group.paused", SYSTEM_ID, {"group_id": group_id, "by": "owner"})
             oldest = c.execute("SELECT MIN(m.created_at) FROM chat_wakes w JOIN chat_messages m ON m.id=w.message_id"
                                " WHERE w.state='pending' AND m.group_id=? AND m.author<>'system'",
                                (group_id,)).fetchone()[0]
@@ -2010,7 +2011,7 @@ class Chat:
             if not g["paused"]:
                 return
             self._add_message(c, group_id, "system", None, "resumed by the owner")
-            self._event(c, "group.unpaused", "hnl-notify", {"group_id": group_id, "by": "owner"})
+            self._event(c, "group.unpaused", SYSTEM_ID, {"group_id": group_id, "by": "owner"})
             c.execute("UPDATE chat_groups SET paused=0, agent_streak=0 WHERE id=?", (group_id,))
             self._repend_held(c, g)
         self.svc._after_commit()
@@ -2120,7 +2121,7 @@ class Chat:
                       "action,target,details,state,message_id,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                       (rid, m["group_id"], m["id"], m["session_id"], m["context_generation"], request_key, action, target,
                        details, "pending", mid, iso(now), iso(now + timedelta(minutes=30))))
-            self._event(c, "group.confirm_requested", "hnl-notify", {"group_id": m["group_id"], "request_id": rid})
+            self._event(c, "group.confirm_requested", SYSTEM_ID, {"group_id": m["group_id"], "request_id": rid})
             group = c.execute("SELECT host, folder FROM chat_groups WHERE id=?", (m["group_id"],)).fetchone()
             label = who_push(m["kind"], m["name"], m["id"])
         self.svc._after_commit()
@@ -2177,7 +2178,7 @@ class Chat:
             elif r["state"] in ("pending", "approved"):
                 c.execute("UPDATE chat_confirm_requests SET state='cancelled' WHERE id=?", (request_id,))
                 self._add_message(c, r["group_id"], "system", None, f"Confirmation {request_id} cancelled by its requester")
-                self._event(c, "group.confirm_cancelled", "hnl-notify", {"group_id": r["group_id"], "request_id": request_id})
+                self._event(c, "group.confirm_cancelled", SYSTEM_ID, {"group_id": r["group_id"], "request_id": request_id})
                 state = "cancelled"
             else:
                 state = r["state"]
@@ -2282,7 +2283,7 @@ class Chat:
             c.execute("INSERT INTO chat_history_requests(id, group_id, member_id, reason, state, decision_sha256,"
                       " message_id, created_at) VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)",
                       (rid, g["id"], member["id"], reason, hash_token(code), mid, iso(now)))
-            self._event(c, "group.history_requested", "hnl-notify", {"group_id": g["id"], "request_id": rid})
+            self._event(c, "group.history_requested", SYSTEM_ID, {"group_id": g["id"], "request_id": rid})
             info = (g["host"], g["folder"], who_push(member["kind"], member["name"], member["id"]), shown)
         self.svc._after_commit()
         self._push_history(rid, code, *info)
@@ -2712,7 +2713,7 @@ class Chat:
         c.execute("UPDATE chat_members SET left_at=NULL, leave_reason=NULL, last_seen_at=?, name=?,"
                   " marker=COALESCE(marker, ?) WHERE id=?", (iso(t), name, new_marker(name), member_id))
         self._add_message(c, m["group_id"], "system", None, f"{who(m['kind'], name, member_id)} is back")
-        self._event(c, "group.member_rejoined", "hnl-notify", {"group_id": m["group_id"], "member_id": member_id})
+        self._event(c, "group.member_rejoined", SYSTEM_ID, {"group_id": m["group_id"], "member_id": member_id})
 
     def close_quiet_groups(self, now: datetime) -> int:
         """Open groups in which no member was seen for 7 days are closed (a relay gone for good never sweeps them).
@@ -2731,7 +2732,7 @@ class Chat:
                 for m in members:
                     self.remove_member(m["id"], "stale", keep_open=True)
                 with self.db.tx() as c:
-                    self._close_group(c, g["id"], "closed: nobody seen for 7 days", "hnl-notify")
+                    self._close_group(c, g["id"], "closed: nobody seen for 7 days", SYSTEM_ID)
             else:
                 with self.db.tx() as c:
                     self._add_message(c, g["id"], "system", None, "closed: nobody seen for 7 days")
@@ -2739,7 +2740,7 @@ class Chat:
                     self.remove_member(m["id"], "stale")
                 if not members:
                     with self.db.tx() as c:
-                        self._close_group(c, g["id"], None, "hnl-notify")
+                        self._close_group(c, g["id"], None, SYSTEM_ID)
             n += 1
         if n:
             self.svc._after_commit()

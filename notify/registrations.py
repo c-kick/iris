@@ -24,7 +24,7 @@ from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .auth import hash_token, new_token
-from .config import RESERVED_CLIENT_NAMES, _NAME_RE, ConfigError
+from .config import RESERVED_CLIENT_NAMES, SYSTEM_ID, _NAME_RE, ConfigError
 from .clientip import client_ip, via_trusted_proxy
 from .configops import commit_config
 from .core import SYSTEM_CLIENT, Client, Invalid
@@ -192,7 +192,7 @@ def notify_admin(app: Any, request: Request, reg: dict[str, Any], auto: bool,
                    {"id": "deny", "label": "Deny", "url": f"{decide}&action=deny"}]
     req = NotificationIn(targets=targets, title=title, message=message, severity="normal",
                          url=url, url_title=url_title, actions=actions,
-                         source="hnl-notify/access-requests", tags=["access-request"],
+                         source=f"{SYSTEM_ID}/access-requests", tags=["access-request"],
                          data={"registration_id": reg["id"], "client": reg["name"]})
     try:
         app.state.service.submit(SYSTEM_CLIENT, req)

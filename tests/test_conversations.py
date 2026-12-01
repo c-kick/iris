@@ -81,7 +81,7 @@ def test_retention_prunes_old_mailbox_events_only(tmp_path):
         for typ, created in (("mailbox.cleanup", OLD), ("mailbox.settings", OLD), ("mailbox.cleanup", NEW),
                              ("other.event", OLD)):
             c.execute("INSERT INTO events(type, notification_id, client_id, source, data_json, created_at)"
-                      " VALUES (?, NULL, 'x', 'hnl-notify', '{}', ?)", (typ, created))
+                      " VALUES (?, NULL, 'x', 'iris', '{}', ?)", (typ, created))
     svc.retention_sweep()
     rows = [(r["type"], r["created_at"]) for r in db.query("SELECT type, created_at FROM events ORDER BY id")]
     assert rows == [("mailbox.cleanup", NEW), ("other.event", OLD)]

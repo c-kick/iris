@@ -176,7 +176,7 @@ def test_cleanup_event_names_client(email_live):
     assert len(rows) == 1 and rows[0]["client_id"] == "admin-ui" and rows[0]["notification_id"] is None
     import json
     data = json.loads(rows[0]["data_json"])
-    assert rows[0]["source"] == "hnl-notify" and data["provider"] == "mail" and data["dry_run"] is False
+    assert rows[0]["source"] == "iris" and data["provider"] == "mail" and data["dry_run"] is False
     assert data["removed"]["Processed"]["removed_age"] == 3
 
 

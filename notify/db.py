@@ -407,6 +407,7 @@ class Database:
         if not had_adhoc:  # 0.14.0: a group open at the upgrade stays open as an ad-hoc group until it empties
             self.conn.execute("UPDATE chat_groups SET adhoc=1 WHERE state='open'")
         self._name_open_members()
+        self._rename_system_identity()
         # after the columns exist (an index in SCHEMA would fail on a pre-0.6.0 database)
         self.conn.execute("CREATE INDEX IF NOT EXISTS ix_notifications_conversation ON notifications(conversation_id)")
         self.conn.execute("CREATE INDEX IF NOT EXISTS ix_notifications_scheduled ON notifications(status, send_at)")
@@ -414,6 +415,21 @@ class Database:
         self.conn.execute("CREATE INDEX IF NOT EXISTS ix_chat_messages_group ON chat_messages(group_id)")
         with self.tx() as c:
             c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)", (str(SCHEMA_VERSION),))
+
+    def _rename_system_identity(self) -> None:
+        """0.31.0: the service's own client id and event sources were 'hnl-notify' (and 'hnl-notify/<part>') before;
+        they become 'iris'. Once per database (meta key), in one transaction. Sources other clients chose for
+        themselves are their own and stay as written."""
+        from .config import LEGACY_SYSTEM_ID, SYSTEM_ID
+        with self.tx() as c:
+            if c.execute("SELECT 1 FROM meta WHERE key='system_identity' AND value=?", (SYSTEM_ID,)).fetchone():
+                return
+            n = len(LEGACY_SYSTEM_ID)
+            for table in ("notifications", "events"):
+                c.execute(f"UPDATE {table} SET client_id=? WHERE client_id=?", (SYSTEM_ID, LEGACY_SYSTEM_ID))
+                c.execute(f"UPDATE {table} SET source=? || substr(source, ?) WHERE source=? OR substr(source, 1, ?)=?",
+                          (SYSTEM_ID, n + 1, LEGACY_SYSTEM_ID, n + 1, LEGACY_SYSTEM_ID + "/"))
+            c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('system_identity', ?)", (SYSTEM_ID,))
 
     def _add_conversations(self) -> None:
         """0.7.0: the conversations table and its one-time backfill. Not in SCHEMA: executescript autocommits, so a

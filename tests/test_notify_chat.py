@@ -100,12 +100,12 @@ def test_proc_stat_comm_with_parens_and_spaces(monkeypatch):
 class Env:
     def __init__(self, tmp_path, srv, who="hosta"):
         self.home = tmp_path / "home"
-        (self.home / ".config" / "hnl-notify").mkdir(parents=True)
+        (self.home / ".config" / "iris").mkdir(parents=True)
         self.token = CHAT_TOKENS[who]
-        self.tf = self.home / ".config" / "hnl-notify" / "chat-token"
+        self.tf = self.home / ".config" / "iris" / "chat-token"
         self.tf.write_text(self.token + "\n")
         self.url = srv.url
-        self.state = self.home / ".cache" / "hnl-notify-chat"
+        self.state = self.home / ".cache" / "iris-chat"
 
     def env(self, **extra):
         e = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "NOTIFY"))}

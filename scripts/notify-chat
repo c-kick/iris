@@ -9,7 +9,7 @@
 Reads the hook JSON (session_id, cwd, transcript_path) on stdin. `start` reports the session to the server
 (POST /v1/chat/presence): in a folder with chats on it joins the folder's chat, elsewhere it is only recorded
 as present and can open a chat with group_open. Either way it keeps the member handle in
-~/.cache/hnl-notify-chat/<agent>-<session_id>.json (0600, dir 0700) and prints the SessionStart
+~/.cache/iris-chat/<agent>-<session_id>.json (0600, dir 0700) and prints the SessionStart
 additionalContext JSON. `end` leaves and deletes that file (1 s HTTP timeout).
 `state` reports what the session is doing (status hooks, 2 s timeout, only for a session that joined):
 busy (UserPromptSubmit), waiting (a prompt that needs the owner), free (Stop, Interrupt; for Claude busy instead
@@ -20,10 +20,10 @@ When the tool about to run is send_notification, `state active` also announces i
 sha256 over its title and message, never the text), so the session's chat can show that it notified the owner.
 `file` is run by an agent, not by a hook: it saves a file of the folder's group chat (an id like cf_… from a
 message) on this host and prints its path. It uses the member handle a session of this folder stored at start
-(or NOTIFY_MEMBER_HANDLE), saves under ~/.cache/hnl-notify-chat/files/ (0700; --dir for another place) and exits 1
+(or NOTIFY_MEMBER_HANDLE), saves under ~/.cache/iris-chat/files/ (0700; --dir for another place) and exits 1
 when it could not.
-URL: --url, else NOTIFY_URL, else the file ~/.config/hnl-notify/url. Token: --token-file, else
-~/.config/hnl-notify/chat-token. The token is never printed.
+URL: --url, else NOTIFY_URL, else the file ~/.config/iris/url (before 0.31.0: ~/.config/hnl-notify/). Token: --token-file, else
+~/.config/iris/chat-token. The token is never printed.
 A hook must never break the agent's session: every error is one line on stderr and the exit code is 0.
 """
 
@@ -156,28 +156,45 @@ def transcript_is_exec(path: Any) -> bool:
 
 
 def state_dir() -> Path:
-    return Path.home() / ".cache" / "hnl-notify-chat"
+    """~/.cache/iris-chat. A host set up before 0.31.0 kept it in ~/.cache/hnl-notify-chat: moved over on first use, so
+    sessions that joined before the update keep their state."""
+    new = Path.home() / ".cache" / "iris-chat"
+    old = Path.home() / ".cache" / "hnl-notify-chat"
+    if not new.exists() and old.is_dir():
+        try:
+            old.rename(new)
+        except OSError:  # another hook moved it first, or the move is impossible: use whichever exists
+            pass
+        if not new.exists():
+            return old
+    return new
 
 
 def state_path(agent: str, session_id: str) -> Path:
     return state_dir() / f"{agent}-{re.sub(r'[^A-Za-z0-9._-]', '_', session_id)}.json"
 
 
+def config_file(name: str) -> Path:
+    """~/.config/iris/<name>; a host set up before 0.31.0 may still have it in ~/.config/hnl-notify/."""
+    new = Path.home() / ".config" / "iris" / name
+    old = Path.home() / ".config" / "hnl-notify" / name
+    return old if not new.exists() and old.exists() else new
+
+
 def settings(url: str | None, token_file: str | None) -> tuple[str, str]:
-    cfg = Path.home() / ".config" / "hnl-notify"
     base = url or os.environ.get("NOTIFY_URL") or ""
     if not base:
         try:
-            base = (cfg / "url").read_text().strip()
+            base = config_file("url").read_text().strip()
         except (OSError, UnicodeError):
             pass
-    tf = Path(token_file) if token_file else cfg / "chat-token"
+    tf = Path(token_file) if token_file else config_file("chat-token")
     try:
         token = tf.read_text().strip()
     except (OSError, UnicodeError) as e:
         raise Fatal(f"cannot read token file {str(tf)!r}: {type(e).__name__}") from None
     if not base:
-        raise Fatal("no service URL: pass --url, set NOTIFY_URL or write ~/.config/hnl-notify/url")
+        raise Fatal("no service URL: pass --url, set NOTIFY_URL or write ~/.config/iris/url")
     if not token:
         raise Fatal("the chat token file is empty")
     return base.rstrip("/"), token
@@ -316,7 +333,7 @@ def notification_state(hook: dict[str, Any]) -> str | None:
 
 
 def _stamp(agent: str, sid: str) -> Path:
-    return Path(os.environ.get("XDG_RUNTIME_DIR") or state_dir()) / "hnl-notify" / f"active-{state_path(agent, sid).stem}"
+    return Path(os.environ.get("XDG_RUNTIME_DIR") or state_dir()) / "iris" / f"active-{state_path(agent, sid).stem}"
 
 
 def background_jobs(pid: int | None, proc: str = "/proc") -> int:
@@ -349,7 +366,7 @@ def background_jobs(pid: int | None, proc: str = "/proc") -> int:
 
 
 def active_due(agent: str, sid: str, now: float | None = None) -> bool:
-    """At most one "active" ping per session every 30 s (a stamp file in $XDG_RUNTIME_DIR/hnl-notify/)."""
+    """At most one "active" ping per session every 30 s (a stamp file in $XDG_RUNTIME_DIR/iris/)."""
     stamp = _stamp(agent, sid)
     base = stamp.parent
     now = time.time() if now is None else now
@@ -577,9 +594,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("command", choices=["start", "end", "state", "file"])
     ap.add_argument("state", nargs="?", help="for state: what the session is doing; for file: the file id")
     ap.add_argument("--agent", choices=["claude", "codex"])
-    ap.add_argument("--dir", help="for file: where to save it (default ~/.cache/hnl-notify-chat/files)")
-    ap.add_argument("--url", help="service base URL (default: NOTIFY_URL or ~/.config/hnl-notify/url)")
-    ap.add_argument("--token-file", help="chat token file (default: ~/.config/hnl-notify/chat-token)")
+    ap.add_argument("--dir", help="for file: where to save it (default ~/.cache/iris-chat/files)")
+    ap.add_argument("--url", help="service base URL (default: NOTIFY_URL or ~/.config/iris/url)")
+    ap.add_argument("--token-file", help="chat token file (default: ~/.config/iris/chat-token)")
     try:
         args = ap.parse_args(argv)
     except SystemExit:

@@ -224,7 +224,7 @@ with your approval.
   returns them as `files` per message. A message may be only files. An agent fetches one with
   `group_file(member_handle, file_id)`: an image comes back as an image (large ones scaled down), a text file as
   text in pages of at most 100 KB (`offset` for the next page), and any other type not at all: the note names the
-  command that saves it on the agent's host, `notify-chat file <id>` (under `~/.cache/hnl-notify-chat/files/`, or
+  command that saves it on the agent's host, `notify-chat file <id>` (under `~/.cache/iris-chat/files/`, or
   `--dir`), which uses `GET /v1/chat/files/{id}` with the member handle in a header. An agent attaches its own with
   `group_post(files=[{filename, content_type, data_b64}])`: at most 10 files and 5 MiB per message. For that,
   `/mcp` takes bodies up to 7.5 MiB, above 1 MiB only from a client with the `chat` scope; `send_notification`
@@ -251,9 +251,9 @@ with your approval.
 2. Store its token and the service URL for the user that runs the agents:
 
 ```sh
-mkdir -p ~/.config/hnl-notify && chmod 700 ~/.config/hnl-notify
-printf '%s\n' ntk_... > ~/.config/hnl-notify/chat-token && chmod 600 ~/.config/hnl-notify/chat-token
-printf '%s\n' http://notify.lan:8930 > ~/.config/hnl-notify/url
+mkdir -p ~/.config/iris && chmod 700 ~/.config/iris
+printf '%s\n' ntk_... > ~/.config/iris/chat-token && chmod 600 ~/.config/iris/chat-token
+printf '%s\n' http://notify.lan:8930 > ~/.config/iris/url
 ```
 
    `notify-chat` and `chat-relay` read these by default (the directory keeps its name from before the rename to
